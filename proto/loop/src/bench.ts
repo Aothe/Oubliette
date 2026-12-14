@@ -37,6 +37,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   // from a bolt at 55, 75 and 95 % of full weight, fire every 18–26 ticks and rest their feet a
   // tenth of the time. What still differs: their bolts fly at 188 px/s, the slice's allies' at 160.
   proxy: {
+    danger: 100,   // the slice's own numbers: this one is a comparison with the slice
     name: "proxy", title: "The slice's own party: a kitted delver with three potions and three bare allies, no skills", delvers: 4, packScale: roomsFor(4),
     kit: (i, rng) => (i === 0 ? freshKit(0, rng) : [null, null, null, mkItem("key3", rng), { id: C.SKILL_ITEM[0], dur: 90 }]),
     potions: (i) => (i === 0 ? 3 : 2),
@@ -59,17 +60,23 @@ export const SCENARIOS: Record<string, Scenario> = {
     ...twenty, name: "onepiece", title: "B1: twenty, half of them wagering one piece and the skill — the cheapest kit the gate lets in",
     kit: (i, rng) => (i % 2 === 0 ? [mkItem("wand1", rng), null, null, null, { id: C.SKILL_ITEM[skills[i % 3]], dur: 90 }] : freshKit(skills[i % 3], rng)),
   },
-  rush: {
-    ...twenty, name: "rush", title: "C2: twenty, one of whom runs for the plate and stands on it alone",
-    kit: (i, rng) => freshKit(i === 19 ? 0 : skills[i % 3], rng),
+  impatient: {
+    ...twenty, name: "impatient", title: "C2: twenty, one of whom steps onto the plate the moment it arrives",
     profile: (i) => (i === 19 ? { ...PROFILE, skill: 90, rush: true } : mixed(i)),
+  },
+  runner: {
+    ...twenty, name: "runner", title: "C2: twenty, one of whom runs the rooms alone to stand on the plate first",
+    kit: (i, rng) => freshKit(i === 19 ? 0 : skills[i % 3], rng),
+    profile: (i) => (i === 19 ? { ...PROFILE, skill: 90, rush: true, runAhead: true } : mixed(i)),
   },
   cautious: { ...twenty, name: "cautious", title: "A2: twenty who recall under 45 % HP while recall is open", profile: (i) => ({ ...mixed(i), recallAt: 45 }) },
   shard85: { ...twenty, name: "shard85", title: "The realm cap: eighty-five in one shard, for the tick cost", delvers: 85, packScale: roomsFor(85) },
 };
 
-/** The bench's danger when a scenario names none; `--danger` on the command line sets it. */
-export let DANGER = 100;
+/** The bench's danger when a scenario names none; `--danger` on the command line sets it. At the
+ *  slice's own numbers (100) a bot shard does not die, so there is nothing to compare; 300 is
+ *  where this one lands in the economy's band (`headless.ts scan`). */
+export let DANGER = 300;
 export function setDanger(d: number): void { DANGER = d; }
 export function configFor(sc: Scenario, run: number): RunConfig {
   const seed = seedFrom(hashInts(0x5ce, run, sc.name.length, ...sc.name.split("").map((c) => c.charCodeAt(0))));
@@ -89,6 +96,8 @@ export interface RunStats {
   run: number; reason: string; ticks: number; bossKilled: boolean; through: number;
   plateAt: number; wakeAt: number; bossTicks: number;   // when the plate fired, when the Turnkey woke, and how long he lasted (0 = he did not die)
   firstDead: boolean;                                   // whether delver 0 died: the slice's proxy counts only its player
+  lastFate: string;                                     // delver n-1's end: the one who rushes the plate in the C2 scenarios
+  alone: boolean;                                       // the plate fired for one delver
   deaths: number; recalls: number; sealedOut: number; extracts: number; halted: number; finishers: number; qualified: number;
   causes: Record<C.Killer, number>;
   valueWagered: number; valueDestroyed: number; valueRecycled: number; valueLeft: number;
@@ -137,6 +146,7 @@ export function playRun(sc: Scenario, run: number, poolIn: C.Item[], snapshotAt 
   const stats: RunStats = {
     run, reason: s.reason, ticks: s.tick, bossKilled: s.boss.dead, through: table.through,
     plateAt, wakeAt, bossTicks: s.boss.dead && wakeAt ? s.boss.deadAt - wakeAt : 0, firstDead: s.delvers[0].status === "dead",
+    lastFate: s.delvers[s.delvers.length - 1].status, alone: table.through === 1,
     deaths: table.deaths, recalls: table.recalls, sealedOut: table.sealedOut, extracts: table.extracts, halted: table.halted, finishers: table.finishers, qualified: table.qualified,
     causes: table.causes,
     valueWagered: table.valueWagered, valueDestroyed: table.valueDestroyed, valueRecycled: table.valueRecycled, valueLeft: table.valueLeft,
@@ -163,7 +173,7 @@ export function resumeCheck(log: InputLog, snap: string, at: number): boolean {
 
 export interface Summary {
   scenario: string; title: string; runs: number; delvers: number; danger: number;
-  bossKillPct: number; bossSeconds: number; plateSeconds: number; firstDeadPct: number; throughPerRun: number; deathsPerRun: number; deathPctPerDelver: number; turnkeyPctOfDeaths: number;
+  bossKillPct: number; bossSeconds: number; plateSeconds: number; firstDeadPct: number; lastDeadPct: number; alonePct: number; aloneWonPct: number; throughPerRun: number; deathsPerRun: number; deathPctPerDelver: number; turnkeyPctOfDeaths: number;
   recallsPerRun: number; sealedOutPerRun: number; extractPct: number; haltPct: number;
   meanTicks: number; destroyedPctOfWagered: number; valueDestroyedPerRun: number; freshTablePerRun: number; freshBudgetPerRun: number;
   potionsDrunkPerRun: number; potionsLostPerRun: number; mendsPerRun: number; healedPerRun: number;
@@ -188,7 +198,8 @@ export function summarize(sc: Scenario, runs: RunStats[], resumeOk: boolean | nu
     bossKillPct: pct(sum((r) => (r.bossKilled ? 1 : 0)), n),
     bossSeconds: Math.round((10 * sum((r) => r.bossTicks)) / (60 * Math.max(1, sum((r) => (r.bossTicks ? 1 : 0))))) / 10,
     plateSeconds: Math.round((10 * sum((r) => r.plateAt)) / (60 * Math.max(1, sum((r) => (r.plateAt ? 1 : 0))))) / 10,
-    firstDeadPct: pct(sum((r) => (r.firstDead ? 1 : 0)), n), throughPerRun: per(sum((r) => r.through)), deathsPerRun: per(deaths), deathPctPerDelver: pct(deaths, n * sc.delvers),
+    firstDeadPct: pct(sum((r) => (r.firstDead ? 1 : 0)), n), lastDeadPct: pct(sum((r) => (r.lastFate === "dead" ? 1 : 0)), n),
+    alonePct: pct(sum((r) => (r.alone ? 1 : 0)), n), aloneWonPct: pct(sum((r) => (r.alone && r.lastFate === "extracted" ? 1 : 0)), n), throughPerRun: per(sum((r) => r.through)), deathsPerRun: per(deaths), deathPctPerDelver: pct(deaths, n * sc.delvers),
     turnkeyPctOfDeaths: pct(causes.turnkey, deaths),
     recallsPerRun: per(sum((r) => r.recalls)), sealedOutPerRun: per(sum((r) => r.sealedOut)), extractPct: pct(sum((r) => r.extracts), n * sc.delvers), haltPct: pct(sum((r) => (r.reason === "halt" ? 1 : 0)), n),
     meanTicks: Math.round(sum((r) => r.ticks) / n), destroyedPctOfWagered: pct(sum((r) => r.valueDestroyed), sum((r) => r.valueWagered)), valueDestroyedPerRun: per(sum((r) => r.valueDestroyed)),

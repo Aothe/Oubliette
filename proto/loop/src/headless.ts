@@ -43,6 +43,7 @@ function printSummary(rows: Summary[]): void {
     const cs = (Object.keys(r.causes) as C.Killer[]).filter((k) => r.causes[k]).map((k) => `${k} ${r.causes[k]}`);
     console.log(`${r.scenario.padEnd(10)} deaths by skill: ${ks.length ? ks.map((k) => `${k}: ${r.deathsBySkill[k]}`).join("  ") : "none"}${cs.length ? "   by killer: " + cs.join(", ") : ""}`);
     if (r.scenario === "proxy") console.log(`${"".padEnd(10)} the kitted delver died in ${r.firstDeadPct}% of runs; the plate fired at ${r.plateSeconds} s`);
+    if (r.scenario === "impatient" || r.scenario === "runner") console.log(`${"".padEnd(10)} the one who would not wait: died in ${r.lastDeadPct}% of runs, had the plate fire for it alone in ${r.alonePct}%, and broke the Turnkey alone in ${r.aloneWonPct}%`);
     const ts = r.thinShare;
     if (ts) console.log(`${"".padEnd(10)} one-piece wagers: ${ts.wagerPct}% of value wagered, ${ts.prizePct}% of prize value won, death rate ${ts.deathPct}% against ${ts.fullDeathPct}% for full kits`);
   }

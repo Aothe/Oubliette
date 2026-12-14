@@ -28,12 +28,13 @@ export interface BotProfile {
   plateQuorum: number;  // leading the shard: step onto the plate once this percent of the living are at it
   platePatience: number;// ... or after waiting this many ticks at it
   rush: boolean;        // step onto the plate on arrival, whoever is missing (red team C2)
+  runAhead: boolean;    // run the rooms without fighting, to be at the plate before the shard
   useSkill: boolean;    // false: never press the skill, as the slice's autopilot and allies never do
   dodgePct: number;     // how hard it steps away from a bolt, as a percent of full: the slice's allies are 55, 75 and 95
   reloadTicks: number;  // fire no faster than this, whatever the ring allows; 0 = as the ring allows. The slice's allies: 18–26
   restPct: number;      // percent of ticks its feet rest, to walk slower than the class does. The slice's allies walk a tenth slower
 }
-export const PROFILE: BotProfile = { skill: 75, mendAt: 70, mendStagger: 0, recallAt: 0, drinkBelow: C.POTION.drinkBelow, jitter: 6, plateQuorum: 80, platePatience: 600, rush: false, useSkill: true, dodgePct: 100, reloadTicks: 0, restPct: 0 };
+export const PROFILE: BotProfile = { skill: 75, mendAt: 70, mendStagger: 0, recallAt: 0, drinkBelow: C.POTION.drinkBelow, jitter: 6, plateQuorum: 80, platePatience: 600, rush: false, runAhead: false, useSkill: true, dodgePct: 100, reloadTicks: 0, restPct: 0 };
 
 const FIGHT_RANGE = px(170), BOSS_RANGE = px(210), KEEP = px(72), KEEP_BOSS = px(92), BAND = px(15);
 const SLIP_R2 = px(14) * px(14), SUNDER_R = px(90), WP_R = px(8), FOLLOW_R = px(190), PLATE_NEAR = px(150);
@@ -97,7 +98,7 @@ export class Bot {
       const leaderOn = !isLeader && !!leader && onPlate(w, leader.x, leader.y);
       gather = P.rush || door.t > 0 || leaderOn || (isLeader && !foe && (near * 100 >= alive * P.plateQuorum || this.waited >= P.platePatience));
     }
-    const hurry = P.rush && door.phase === "shut";   // a rusher fights nothing on the way: it walks the route and steps on
+    const hurry = P.runAhead && door.phase === "shut";   // a runner fights nothing on the way: it walks the route
     if (foe && !recalling) {
       const dx = foe.x - d.x, dy = foe.y - d.y, dd = len(dx, dy) || 1, keep = foe.boss ? KEEP_BOSS : KEEP;
       if (!gather && !hurry) {
@@ -140,10 +141,12 @@ export class Bot {
       const age = (b.kind === "big" ? C.SHOT.big3.life : C.FOE_BULLET_LIFE) - b.life;
       if (age < latency) continue;
       const dx = d.x - b.x, dy = chestY - b.y, q = dx * dx + dy * dy;
-      if (q < dodgeR2 && !gather) { const dd = len(dx, dy) || 1; mx += div(dx * 1024 * 16 * P.dodgePct, dd * 1000); my += div(dy * 1024 * 16 * P.dodgePct, dd * 1000); }
+      // on the plate a bot stands; in a hurry it gives a bolt a quarter of the room it otherwise would
+      if (q < dodgeR2 && !gather) { const dd = len(dx, dy) || 1, wgt = hurry ? div(P.dodgePct, 4) : P.dodgePct; mx += div(dx * 1024 * 16 * wgt, dd * 1000); my += div(dy * 1024 * 16 * wgt, dd * 1000); }
       if (q < nearest2) { nearest2 = q; nx = dx; ny = dy; }
     }
-    if (P.useSkill && d.skill === 0 && d.scd <= 0 && nearest2 < SLIP_R2 && !recalling && !gather) { inp.skill = true; mx = sign(nx) * 1024; my = sign(ny) * 1024; }
+    if (P.useSkill && d.skill === 0 && d.scd <= 0 && hurry && !gather && (mx !== 0 || my !== 0)) inp.skill = true;   // Slip is a sprint to a runner
+    else if (P.useSkill && d.skill === 0 && d.scd <= 0 && nearest2 < SLIP_R2 && !recalling && !gather) { inp.skill = true; mx = sign(nx) * 1024; my = sign(ny) * 1024; }
     if (P.useSkill && d.skill === 1 && d.scd <= 0 && s.tick >= P.mendStagger && P.mendAt > 0 && !recalling) {
       let need = hpPct < P.mendAt;
       if (!need) for (const o of s.delvers) if (o.status === "in" && o.id !== d.id && dist2(d.x, d.y, o.x, o.y) <= C.SKILL.mend.radius * C.SKILL.mend.radius && div(o.hp * 100, Math.max(1, o.maxhp)) < P.mendAt) { need = true; break; }
@@ -161,7 +164,7 @@ export class Bot {
     if (recalling) { inp.fire = false; inp.aim = false; }
     // a lapse of attention: the feet stop, the skill hand too; aim and fire carry on
     if (this.lapse > 0) { this.lapse--; inp.mx = 0; inp.my = 0; if (d.skill !== 1) inp.skill = false; }
-    else if (!recalling && !gather && this.rng.below(12000) < 100 - P.skill) { this.lapse = 30 + this.rng.below(61); this.lapses++; }
+    else if (!recalling && !gather && !hurry && this.rng.below(12000) < 100 - P.skill) { this.lapse = 30 + this.rng.below(61); this.lapses++; }
     return inp;
   }
 }
