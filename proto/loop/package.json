@@ -11,7 +11,8 @@
     "bench": "node --experimental-strip-types src/headless.ts bench",
     "fuzz": "node --experimental-strip-types src/headless.ts fuzz",
     "replay": "node --experimental-strip-types src/headless.ts replay",
-    "parity": "node --experimental-strip-types tools/parity.ts"
+    "parity": "node --experimental-strip-types tools/parity.ts",
+    "engines": "node --experimental-strip-types tools/engines.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
