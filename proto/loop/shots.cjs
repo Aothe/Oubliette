@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Screenshots of the loop prototype in headless Chromium: the hall, a fight, the plate, the boss, an end
 // state, and a replay verdict — plus the in-browser replay check, which fails the script if the
-// page's own replay of the run it just played does not reach the same hash.
+// page's own replay of the run it just played does not reach the same hash, if it accepts the same
+// log cut short or one that claims nothing, or if it starts on a file that is not a log.
 //
 //   npm run build && node proto/loop/shots.cjs     ->  proto/loop/out/*.png  (gitignored)
 //
@@ -75,13 +76,37 @@ const out = path.join(__dirname, 'out');
   console.log('replay:', verdict);
   await shot(page, '04-replay.png');
 
-  // the tick cost in this browser at the realm cap: eighty-five delvers, all bots
+  // the same log cut short and stamped with the hash of the tick it was cut at: the page must not end a run
+  // because a log says it is over, nor take the end's word for the hash
+  const at = log.checkpoints[1];
+  const cut = { ...log, frames: log.frames.filter(f => f.t <= at.t), checkpoints: log.checkpoints.slice(0, 2), end: { tick: at.t, hash: at.h, reason: log.end.reason } };
   await page.click('#ovBtn');
+  await page.evaluate((L) => { window.__loop.replay(L); window.__loop.fast(true); }, cut);
+  await page.waitForFunction(() => !/^replaying/.test(document.querySelector('#verdict').textContent), null, { timeout: 120000 });
+  const forged = await page.$eval('#verdict', e => e.textContent);
+  console.log('cut short:', forged);
+  // a log that claims nothing — no frame, no checkpoint, no end — has nothing to match, and must still get a verdict
+  await page.click('#ovBtn');
+  const { end: _end, ...bare } = log;
+  await page.evaluate((L) => { window.__loop.replay(L); }, { ...bare, frames: [], checkpoints: [] });
+  await page.waitForFunction(() => !/^replaying/.test(document.querySelector('#verdict').textContent), null, { timeout: 10000 });
+  const nothing = await page.$eval('#verdict', e => e.textContent);
+  console.log('claims nothing:', nothing);
+  // and a file that is not a recorder's log is refused before a tick is played
+  await page.click('#ovBtn');
+  await page.setInputFiles('#loadFile', { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...log, frames: [{ t: 5, d: 99, i: log.frames[0].i }] })) });
+  await page.waitForFunction(() => /^Could not read/.test(document.querySelector('#verdict').textContent), null, { timeout: 10000 });
+  const refused = await page.$eval('#verdict', e => e.textContent);
+  console.log('not a log:', refused);
+
+  // the tick cost in this browser at the realm cap: eighty-five delvers, all bots
   await page.evaluate(() => { window.__loop.start(85); window.__loop.autopilot(true); });
   const perTick = await page.evaluate(() => { window.__loop.step(120); const t0 = performance.now(); window.__loop.step(600); return (performance.now() - t0) / 600; });
   console.log('browser tick cost at 85 delvers:', perTick.toFixed(3), 'ms');
   await browser.close();
   if (errors.length) { console.error('page errors:\n  ' + errors.join('\n  ')); process.exit(1); }
   if (!/^MATCH/.test(verdict)) { console.error('replay did not match'); process.exit(1); }
+  if (!/^DIVERGED/.test(forged)) { console.error('a log cut short was accepted'); process.exit(1); }
+  if (!/^NOTHING TO CHECK/.test(nothing)) { console.error('a log that claims nothing was given a match'); process.exit(1); }
   console.log('wrote', fs.readdirSync(out).filter(n => n.endsWith('.png')).length, 'screenshots to', out);
 })().catch(e => { console.error(e); process.exit(1); });

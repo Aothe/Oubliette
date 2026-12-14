@@ -2,7 +2,7 @@
 // simulation hands it from the art bank's sprites, feeds it the player's input, records the log,
 // and can play any saved log back and say whether this browser agrees with the hash.
 import { createRun, step, settle, stateHash, freshKit, IDLE, type RunState, type Input, type RunConfig, type RunResult, type Event, type Delver } from "./sim.ts";
-import { Recorder, LOG_VERSION, type InputLog } from "./log.ts";
+import { Recorder, Replayer, LOG_VERSION, type InputLog } from "./log.ts";
 import { Squad, PROFILE } from "./bots.ts";
 import { Rng, seedFrom, hashInts } from "./rng.ts";
 import * as C from "./content.ts";
@@ -88,7 +88,7 @@ function prerender(w: World): void {
 type Mode = "hall" | "live" | "replay";
 let mode: Mode = "hall";
 let run: RunState | null = null, squad: Squad | null = null, rec: Recorder | null = null, result: RunResult | null = null;
-let replayLog: InputLog | null = null, replayFi = 0, replayCi = 0, replayCur: Input[] = [], replayBad: number | null = null;
+let replayer: Replayer | null = null;   // a loaded log is judged by the same rule as `replay` in Node: one implementation, in log.ts
 let pool: C.Item[] = [], vault: C.Item[] = [], wager: (C.Item | null)[] = [], skillSel: C.SkillId = 0, partySize = 4, runNo = 0, hash = "";
 let stock = 2;   // potions in the strongbox: the slice's Quill mints two with the first kit
 const kitRng = new Rng(0x0b11e77e);
@@ -139,13 +139,15 @@ function startRun(): void {
   hudDirty = true; canvas.focus();
 }
 function startReplay(logIn: InputLog): void {
-  replayLog = logIn; run = createRun(logIn.cfg); squad = null; rec = null; result = null;
-  replayFi = 0; replayCi = 0; replayBad = null; replayCur = logIn.cfg.delvers.map(() => ({ ...IDLE })); fast = false; followId = 0; mode = "replay";
+  const R = new Replayer(logIn);   // throws on a log it cannot read, before anything here changes
+  replayer = R; run = R.state; squad = null; rec = null; result = null;
+  fast = false; followId = 0; mode = "replay";
   prerender(run.world);
   fx.cam.x = P(run.delvers[0].x); fx.cam.y = P(run.delvers[0].y); fx.parts = []; fx.texts = []; fx.log = []; fx.mend = null;
-  log(`Replaying ${logIn.frames.length} input frames to tick ${logIn.end?.tick ?? "?"}.`);
+  log(`Replaying ${logIn.frames.length} input frames to tick ${R.endTick}.`);
   $("hall").hidden = true; $("overlay").hidden = true; $("verdict").textContent = "replaying…"; $("verdict").className = "";
   hudDirty = true; canvas.focus();
+  if (R.done) finish();   // a log with nothing to play gets its verdict now: no tick will come to give it
 }
 function playerInput(): Input {
   const d = me();
@@ -156,22 +158,20 @@ function playerInput(): Input {
   return i;
 }
 function tick(): void {
-  if (!run || run.phase !== "play") return;
-  let inputs: readonly (Input | undefined)[];
+  if (!run || mode === "hall") return;
   if (mode === "live") {
-    inputs = rec!.record(run, squad!.inputs(run, autopilot ? IDLE : playerInput()));
+    if (run.phase !== "play") return;
+    const inputs = rec!.record(run, squad!.inputs(run, autopilot ? IDLE : playerInput()));
     step(run, inputs); rec!.after(run);
   } else {
-    const t = run.tick + 1, L = replayLog!;
-    while (replayFi < L.frames.length && L.frames[replayFi].t <= t) { const f = L.frames[replayFi++]; replayCur[f.d] = { ...f.i }; }
-    step(run, replayCur);
-    if (replayCi < L.checkpoints.length && L.checkpoints[replayCi].t === run.tick) { if (replayBad === null && stateHash(run) !== L.checkpoints[replayCi].h) replayBad = run.tick; replayCi++; }
-    if (L.end && run.tick >= L.end.tick && run.phase === "play") run.phase = "ended";
+    // the replayer steps the run and keeps the verdict; nothing here writes the state or decides when the log is over
+    if (replayer!.done) return;
+    replayer!.tick();
   }
   for (const e of run.events) onEvent(e);
   const m = me();
   if (m && m.status !== "in" && !fast) { fast = true; const o = run.delvers.find((d) => d.status === "in"); followId = o ? o.id : 0; log("You are out. The run plays on at speed; the settlement comes at the end."); }
-  if (run.phase === "ended") finish();
+  if (mode === "replay" ? replayer!.done : run.phase === "ended") finish();
 }
 function onEvent(e: Event): void {
   const r = run!, nameOf = (id: number): string => r.delvers[id].name, isMe = (id: number): boolean => id === 0;
@@ -208,9 +208,14 @@ function finish(): void {
   if (!run) return;
   hash = stateHash(run);
   if (mode === "replay") {
-    const L = replayLog!, ok = replayBad === null && (!L.end || L.end.hash === hash);
-    const v = $("verdict"); v.textContent = ok ? `MATCH: tick ${run.tick}, hash ${hash}` : `DIVERGED at tick ${replayBad ?? run.tick}: this browser got ${hash}, the log says ${L.end?.hash}`; v.className = ok ? "" : "bad";
-    showOverlay("out", ok ? "Replay matches" : "Replay diverged", ok ? "This browser ran the log to the same hash." : "This browser does not agree with the browser that recorded the log.", [], `${L.frames.length} frames, ${L.checkpoints.length} checkpoints.`, "Back to the hall", () => { mode = "hall"; $("overlay").hidden = true; $("hall").hidden = false; });
+    const L = replayer!.log, r = replayer!.result(), ok = r.ok, empty = !ok && r.divergedAt === null;
+    const v = $("verdict");
+    v.textContent = ok ? `MATCH: tick ${run.tick}, hash ${hash}`
+      : empty ? `NOTHING TO CHECK: the log carries no checkpoint and no end; this browser got ${hash} at tick ${run.tick}`
+      : `DIVERGED at tick ${r.divergedAt}: this browser got ${hash}${run.phase === "ended" ? ", ended (" + run.reason + ")" : ", still playing"}; the log says ${L.end ? L.end.hash + ", ended (" + L.end.reason + ") at tick " + L.end.tick : "nothing of an end"}`;
+    v.className = ok ? "" : "bad";
+    showOverlay("out", ok ? "Replay matches" : empty ? "Nothing to check" : "Replay diverged",
+      ok ? "This browser ran the log to the same hash." : empty ? "The log carries no hash to compare against." : "This browser does not agree with the log.", [], `${L.frames.length} frames, ${r.compared} hash${r.compared === 1 ? "" : "es"} compared.`, "Back to the hall", () => { mode = "hall"; $("overlay").hidden = true; $("hall").hidden = false; });
     return;
   }
   result = settle(run, { poolIn: pool, settleBlock: hashInts(0xb10c, runNo), fresh: { mode: "table" } });

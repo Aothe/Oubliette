@@ -129,7 +129,47 @@ test("replay: a whole run replays from its log to the same hash, checkpoints inc
   const bad = replay(tampered);
   assert.equal(bad.ok, false);
   assert.ok(bad.divergedAt !== null && bad.divergedAt >= from);
-  assert.throws(() => replay({ ...r.log, v: 1 as unknown as 2 }), /version/, "a log from the older rules is refused, not replayed wrong");
+  assert.throws(() => replay({ ...r.log, v: 2 as unknown as typeof LOG_VERSION }), /version/, "a log from the older rules is refused, not replayed wrong");
+});
+
+test("replay: a log is judged on every claim it makes, and one that makes none is not a match", () => {
+  const r = playRun(SCENARIOS.party4, 7, [], 600);
+  const copy = (): InputLog => JSON.parse(JSON.stringify(r.log));
+  const full = replay(r.log);
+  assert.ok(full.ok); assert.equal(full.compared, r.log.checkpoints.length + 1, "every checkpoint and the end");
+  assert.ok(r.log.checkpoints.length >= 3, `${r.log.checkpoints.length} checkpoints`);
+  // cut short and stamped with the hash of the tick it was cut at: the run is still playing there
+  const cut = copy(), at = cut.checkpoints[1];
+  cut.frames = cut.frames.filter((f) => f.t <= at.t); cut.checkpoints = cut.checkpoints.slice(0, 2); cut.end = { tick: at.t, hash: at.h, reason: r.log.end!.reason };
+  const c = replay(cut);
+  assert.equal(c.ok, false, "a truncated log does not match"); assert.equal(c.state.phase, "play"); assert.equal(c.divergedAt, at.t);
+  const ragged = copy(); ragged.end = { tick: at.t, hash: at.h, reason: r.log.end!.reason };
+  assert.throws(() => replay(ragged), /past its end/, "frames after the end are not a recorder's log");
+  // the reason is part of the end
+  const why = copy(); why.end!.reason = why.end!.reason === "wiped" ? "cleared" : "wiped";
+  assert.equal(replay(why).ok, false, "the same hash under another reason does not match");
+  // nothing compared is nothing shown
+  const bare = copy(); bare.end = null; bare.checkpoints = [];
+  const b = replay(bare);
+  assert.equal(b.ok, false); assert.equal(b.compared, 0); assert.equal(b.divergedAt, null, "it did not diverge: it claimed nothing");
+  assert.equal(replay({ v: LOG_VERSION, cfg: r.log.cfg, frames: [], checkpoints: [], end: null }).ok, false, "the empty log");
+  // the name is the only identity a result carries: the same run under swapped names is another run
+  const named = copy(); [named.cfg.delvers[0].name, named.cfg.delvers[1].name] = [named.cfg.delvers[1].name, named.cfg.delvers[0].name];
+  assert.equal(replay(named).ok, false);
+  // a log out of a recorder's form is refused before a tick is spent on it
+  const swap = copy(); [swap.checkpoints[0], swap.checkpoints[1]] = [swap.checkpoints[1], swap.checkpoints[0]];
+  assert.throws(() => replay(swap), /checkpoint 1/);
+  const zero = copy(); zero.checkpoints.unshift({ t: 0, h: "00" });
+  assert.throws(() => replay(zero), /checkpoint 0/);
+  const who = copy(); who.frames.push({ t: who.end!.tick, d: 99, i: IDLE });
+  assert.throws(() => replay(who), /delver from 0 to 3/);
+  const late = copy(); late.frames.push({ ...late.frames[0] });
+  assert.throws(() => replay(late), /out of order/);
+  const twice = copy(); twice.frames.splice(1, 0, { ...twice.frames[0] });
+  assert.throws(() => replay(twice), /out of order/, "one frame a delver a tick");
+  const holed = copy(); delete (holed.frames as unknown[])[2];
+  assert.throws(() => replay(holed), /frame 2/);
+  assert.throws(() => replay({ ...copy(), end: { tick: 0, hash: "", reason: "" } }), /end/);
 });
 
 test("resume: a run killed at tick 600 and restored from its snapshot ends on the same hash", () => {
@@ -257,7 +297,7 @@ test("config: a run is a frozen copy of its config, the config is in the hash, a
   assert.notEqual(stateHash(createRun(swapped)), stateHash(createRun(party(21, 2))), "who is who is in the hash");
 });
 
-test("log: the recorder keeps canonical inputs, refuses out-of-order ticks, and the replay tolerates early stamps", () => {
+test("log: the recorder keeps canonical inputs and refuses out-of-order ticks; the replay refuses a stamp before the first tick", () => {
   const cfg = party(22, 2);
   const s = createRun(cfg);
   const rec = new Recorder(cfg);
@@ -270,8 +310,8 @@ test("log: the recorder keeps canonical inputs, refuses out-of-order ticks, and 
   assert.equal(rec.log.cfg.delvers[0].name, "T0", "the log holds its own copy of the config");
   const r = playRun(SCENARIOS.party4, 6, []);
   const shifted = JSON.parse(JSON.stringify(r.log));
-  shifted.frames[0].t = 0;                                   // an early stamp must not strand every later frame
-  assert.equal(replay(shifted).ok, true);
+  shifted.frames[0].t = 0;                                   // no recorder stamps a frame before tick 1
+  assert.throws(() => replay(shifted), /frame 0/);
   const noEnd = JSON.parse(JSON.stringify(r.log)); noEnd.end = null;
   assert.equal(replay(noEnd).ok, true, "a log without an end replays to its last checkpoint or frame");
 });

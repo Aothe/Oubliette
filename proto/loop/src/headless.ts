@@ -91,8 +91,10 @@ if (cmd === "bench") {
   if (!file) { console.error("replay <log.json>"); process.exit(2); }
   const log = JSON.parse(readFileSync(file, "utf8")) as InputLog;
   const t0 = Date.now();
-  const r = replay(log);
-  console.log(`${file}: ${r.ticks} ticks in ${Date.now() - t0} ms, hash ${r.hash}, logged ${log.end?.hash ?? "(none)"}: ${r.ok ? "MATCH" : "DIVERGED at tick " + r.divergedAt}`);
+  let r;
+  try { r = replay(log); } catch (e) { console.log(`${file}: not replayed: ${(e as Error).message}`); process.exit(2); }
+  const verdict = r.ok ? `MATCH on ${r.compared} hash${r.compared === 1 ? "" : "es"}` : r.divergedAt === null ? "NOTHING TO CHECK: the log carries no checkpoint and no end" : "DIVERGED at tick " + r.divergedAt;
+  console.log(`${file}: ${r.ticks} ticks in ${Date.now() - t0} ms, hash ${r.hash}, logged ${log.end?.hash ?? "(none)"}: ${verdict}`);
   process.exit(r.ok ? 0 : 1);
 } else if (cmd === "fuzz") {
   // Random configurations and random, sometimes malformed, inputs: the simulation must never
