@@ -64,3 +64,9 @@ export function towardTurned(dx: number, dy: number, a: number, speed: number): 
 export function pps(pixelsPerSecond: number): number { return div(pixelsPerSecond * ONE, 60); }
 /** Radians (as written in the slice) to angle units, for porting its constants. 0.26 rad -> 42. */
 export function rad(r: number): number { return Math.round((r / (2 * Math.PI)) * TURN); }
+/** An angle that is added up tick after tick is kept in 1/64 of an angle unit — 65,536 to the
+ *  turn — so its rate is not rounded to the table's step: 0.23 rad is 37.48 units, and at 37 a
+ *  spiral would fall a bolt's width behind the slice's within one turn. */
+export const FINE = 64;
+export function fineRad(r: number): number { return Math.round((r / (2 * Math.PI)) * TURN * FINE); }
+export function fromFine(a: number): number { return Math.floor(a / FINE); }

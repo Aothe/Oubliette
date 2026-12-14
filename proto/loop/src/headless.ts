@@ -1,7 +1,7 @@
 #!/usr/bin/env node --experimental-strip-types
 // The headless runner.
 //   node --experimental-strip-types src/headless.ts bench [--runs N] [--scenario a,b] [--danger P] [--out dir]
-//   node --experimental-strip-types src/headless.ts scan [--runs N] [--scenario shard20] [--dangers 100,200,...]
+//   node --experimental-strip-types src/headless.ts scan [--runs N] [--scenario shard20] [--dangers 50,75,100,...]
 //   node --experimental-strip-types src/headless.ts play --scenario party4 --seed 3 --out run.json
 //   node --experimental-strip-types src/headless.ts replay run.json
 //   node --experimental-strip-types src/headless.ts fuzz [--runs N] [--ticks T]
@@ -23,30 +23,34 @@ function opt(name: string, dflt: string): string { const i = args.indexOf("--" +
 
 function fmt(n: number | string, w: number): string { return String(n).padStart(w); }
 if (args.includes("--danger")) setDanger(parseInt(opt("danger", "100"), 10));
+const COLS: [string, number, (r: Summary) => number | string][] = [
+  ["runs", 5, (r) => r.runs], ["n", 3, (r) => r.delvers], ["danger", 7, (r) => r.danger], ["boss%", 7, (r) => r.bossKillPct], ["boss s", 7, (r) => r.bossSeconds], ["through", 8, (r) => r.throughPerRun],
+  ["deaths", 7, (r) => r.deathsPerRun], ["death%", 7, (r) => r.deathPctPerDelver], ["byTurnkey%", 11, (r) => r.turnkeyPctOfDeaths], ["recall", 7, (r) => r.recallsPerRun],
+  ["shutout", 8, (r) => r.sealedOutPerRun], ["extract%", 9, (r) => r.extractPct], ["halt%", 6, (r) => r.haltPct], ["ticks", 7, (r) => r.meanTicks],
+  ["destroyed%", 11, (r) => r.destroyedPctOfWagered], ["destroyed", 10, (r) => r.valueDestroyedPerRun], ["fresh", 7, (r) => r.freshTablePerRun], ["fresh½", 8, (r) => r.freshBudgetPerRun],
+  ["drunk", 7, (r) => r.potionsDrunkPerRun], ["mends", 7, (r) => r.mendsPerRun], ["replays", 8, (r) => `${r.replaysOk}/${r.runs}`], ["resume", 7, (r) => (r.resumeOk === null ? "-" : r.resumeOk ? "ok" : "FAIL")], ["ms", 6, (r) => r.msPerRun],
+];
 function printSummary(rows: Summary[]): void {
   console.log("");
-  console.log("scenario   runs  n danger  boss%  deaths/run  death%  recall/run  sealedout/run  extract%  halt%   ticks  destroyed%  destroyed/run  fresh(table)  fresh(b=½)  mends/run  replays  resume  ms/run");
-  for (const r of rows) {
-    console.log(
-      r.scenario.padEnd(10) + fmt(r.runs, 5) + fmt(r.delvers, 3) + fmt(r.danger, 7) + fmt(r.bossKillPct, 7) + fmt(r.deathsPerRun, 12) + fmt(r.deathPctPerDelver, 8)
-      + fmt(r.recallsPerRun, 12) + fmt(r.sealedOutPerRun, 15) + fmt(r.extractPct, 10) + fmt(r.haltPct, 7) + fmt(r.meanTicks, 8)
-      + fmt(r.destroyedPctOfWagered, 12) + fmt(r.valueDestroyedPerRun, 15) + fmt(r.freshTablePerRun, 14) + fmt(r.freshBudgetPerRun, 12)
-      + fmt(r.mendsPerRun, 11) + fmt(`${r.replaysOk}/${r.runs}`, 9) + fmt(r.resumeOk === null ? "-" : r.resumeOk ? "ok" : "FAIL", 8) + fmt(r.msPerRun, 8),
-    );
-  }
+  console.log("per run unless a percent".padEnd(10));
+  console.log("scenario  " + COLS.map(([h, w]) => fmt(h, w)).join(""));
+  for (const r of rows) console.log(r.scenario.padEnd(10) + COLS.map(([, w, f]) => fmt(f(r), w)).join(""));
+  console.log("");
   for (const r of rows) if (r.meanTicks) console.log(`${r.scenario.padEnd(10)} ${Math.round((r.msPerRun * 1000) / r.meanTicks)} µs a tick in this Node, ${r.delvers} delvers`);
   console.log("");
   for (const r of rows) {
     const ks = Object.keys(r.deathsBySkill).sort((a, b) => +a - +b);
-    console.log(`${r.scenario.padEnd(10)} deaths by skill: ${ks.length ? ks.map((k) => `${k}: ${r.deathsBySkill[k]}`).join("  ") : "none"}`);
-    const ss = r.strippedShare;
-    if (ss) console.log(`${"".padEnd(10)} skill-only wagers: ${ss.wagerPct}% of value wagered, ${ss.prizePct}% of prize value won, death rate ${ss.deathPct}% against ${ss.fullDeathPct}% for full kits`);
+    const cs = (Object.keys(r.causes) as C.Killer[]).filter((k) => r.causes[k]).map((k) => `${k} ${r.causes[k]}`);
+    console.log(`${r.scenario.padEnd(10)} deaths by skill: ${ks.length ? ks.map((k) => `${k}: ${r.deathsBySkill[k]}`).join("  ") : "none"}${cs.length ? "   by killer: " + cs.join(", ") : ""}`);
+    if (r.scenario === "proxy") console.log(`${"".padEnd(10)} the kitted delver died in ${r.firstDeadPct}% of runs; the plate fired at ${r.plateSeconds} s`);
+    const ts = r.thinShare;
+    if (ts) console.log(`${"".padEnd(10)} one-piece wagers: ${ts.wagerPct}% of value wagered, ${ts.prizePct}% of prize value won, death rate ${ts.deathPct}% against ${ts.fullDeathPct}% for full kits`);
   }
 }
 
 if (cmd === "bench") {
   const runs = parseInt(opt("runs", "20"), 10);
-  const names = opt("scenario", Object.keys(SCENARIOS).filter((k) => k !== "shard85").join(",")).split(",");
+  const names = opt("scenario", Object.keys(SCENARIOS).filter((k) => k !== "shard85" && k !== "proxy").join(",")).split(",");
   const outDir = opt("out", join(here, "..", "out"));
   mkdirSync(outDir, { recursive: true });
   const rows: Summary[] = [];
@@ -55,7 +59,7 @@ if (cmd === "bench") {
     if (!sc) { console.error("unknown scenario", name, "— one of", Object.keys(SCENARIOS).join(", ")); process.exit(2); }
     process.stdout.write(`${name}: ${sc.title}\n`);
     const res = runScenario(sc, runs, (st) => {
-      process.stdout.write(`  run ${fmt(st.run, 3)}  ${st.reason.padEnd(7)} ${fmt(st.ticks, 6)} ticks  deaths ${fmt(st.deaths, 2)}  recalls ${fmt(st.recalls, 2)}  extracts ${fmt(st.extracts, 2)}  destroyed ${fmt(st.valueDestroyed, 5)}  replay ${st.replayOk ? "ok" : "FAIL"}  ${st.simMs} ms\n`);
+      process.stdout.write(`  run ${fmt(st.run, 3)}  ${st.reason.padEnd(7)} ${fmt(st.ticks, 6)} ticks  through ${fmt(st.through, 2)}  deaths ${fmt(st.deaths, 2)}  shut out ${fmt(st.sealedOut, 2)}  extracts ${fmt(st.extracts, 2)}  destroyed ${fmt(st.valueDestroyed, 5)}  drunk ${fmt(st.potionsDrunk, 3)}  replay ${st.replayOk ? "ok" : "FAIL"}  ${st.simMs} ms\n`);
     });
     rows.push(res.summary);
     writeFileSync(join(outDir, `bench-${name}.json`), JSON.stringify({ summary: res.summary, runs: res.runs }, null, 1));
@@ -68,7 +72,7 @@ if (cmd === "bench") {
   // Where does a bot shard land in the economy's band? One scenario across the danger dial.
   const runs = parseInt(opt("runs", "10"), 10);
   const sc = SCENARIOS[opt("scenario", "shard20")];
-  const dangers = opt("dangers", "100,200,300,400,500,600").split(",").map((x) => parseInt(x, 10));
+  const dangers = opt("dangers", "50,75,100,125,150,200").split(",").map((x) => parseInt(x, 10));
   const rows: Summary[] = [];
   for (const dg of dangers) { setDanger(dg); rows.push(runScenario({ ...sc, danger: dg }, runs).summary); }
   printSummary(rows);
@@ -80,7 +84,7 @@ if (cmd === "bench") {
   const out = opt("out", join(here, "..", "out", `run-${sc.name}-${run}.json`));
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(r.log));
-  console.log(`${sc.name} seed ${run}: ${r.stats.reason} at tick ${r.stats.ticks}, deaths ${r.stats.deaths}, extracts ${r.stats.extracts}, hash ${r.log.end?.hash}, replay ${r.stats.replayOk ? "ok" : "FAIL"}; log ${out} (${r.log.frames.length} frames)`);
+  console.log(`${sc.name} seed ${run}: ${r.stats.reason} at tick ${r.stats.ticks}, through ${r.stats.through}, deaths ${r.stats.deaths}, extracts ${r.stats.extracts}, hash ${r.log.end?.hash}, replay ${r.stats.replayOk ? "ok" : "FAIL"}; log ${out} (${r.log.frames.length} frames)`);
 } else if (cmd === "replay") {
   const file = args[1];
   if (!file) { console.error("replay <log.json>"); process.exit(2); }
@@ -106,15 +110,22 @@ if (cmd === "bench") {
         const ids = sl === 4 ? ["slip1", "mend1", "sunder1"] : sl === 3 ? ["key3"] : C.BY_TIER[(1 + rng.below(3)) as C.Tier].filter((id) => C.ITEMS[id].slot === sl);
         kit[sl] = { id: ids[rng.below(ids.length)], dur: rng.below(101) };
       }
-      delvers.push({ name: "F" + d, wager: kit });
+      if (!kit.slice(0, 4).some(Boolean)) kit[0] = { id: "wand1", dur: 50 };   // the gate lets nothing in with nothing fettered
+      delvers.push({ name: "F" + d, wager: kit, potions: rng.below(C.POTION.pouch + 1) });
     }
-    const cfg: RunConfig = { seed: seedFrom(hashInts(0xf022, i)), delvers, door: rng.below(2) ? "sealed" : "open", packScale: 50 + rng.below(300), hardTicks: ticks };
+    const cfg: RunConfig = { seed: seedFrom(hashInts(0xf022, i)), delvers, packScale: 50 + rng.below(300), hardTicks: ticks, danger: 50 + rng.below(400), plateTicks: 1 + rng.below(240), openTicks: 1 + rng.below(240) };
     const s = createRun(cfg);
     try {
       for (let t = 0; t < ticks && s.phase === "play"; t++) {
-        const inputs: Input[] = delvers.map(() => {
+        // half the time a fuzzed delver heads for the plate, so the door and the Turnkey are reached too
+        const [pcx, pcy] = s.world.door.plateCentre;
+        const inputs: Input[] = delvers.map((_, d) => {
+          const me = s.delvers[d];
           const g = (): number => (rng.below(20) === 0 ? (garbage[rng.below(garbage.length)] as number) : rng.below(MW * TILE));
-          return { mx: (rng.below(3) - 1) as -1 | 0 | 1, my: (rng.below(3) - 1) as -1 | 0 | 1, aim: rng.below(2) === 1, ax: g(), ay: g(), fire: rng.below(2) === 1, skill: rng.below(10) === 0, recall: rng.below(30) === 0, ready: rng.below(5) === 0 };
+          const seek = (i + d) % 2 === 0;
+          const tx = s.door.phase === "shut" ? pcx : s.boss.hx, ty = s.door.phase === "shut" ? pcy : s.boss.hy;
+          const mx = seek && rng.below(4) !== 0 ? Math.sign(tx - me.x) : rng.below(3) - 1, my = seek && rng.below(4) !== 0 ? Math.sign(ty - me.y) : rng.below(3) - 1;
+          return { mx: mx as -1 | 0 | 1, my: my as -1 | 0 | 1, aim: rng.below(2) === 1, ax: g(), ay: g(), fire: rng.below(2) === 1, skill: rng.below(10) === 0, recall: rng.below(60) === 0, drink: rng.below(40) === 0 };
         });
         if (rng.below(50) === 0) inputs.length = rng.below(n + 1);
         step(s, inputs);
@@ -128,6 +139,6 @@ if (cmd === "bench") {
   console.log(`fuzz: ${runs} runs, ${steps} ticks, ${bad} failures`);
   process.exit(bad ? 1 : 0);
 } else {
-  console.error("commands: bench, play, replay, fuzz");
+  console.error("commands: bench, scan, play, replay, fuzz");
   process.exit(2);
 }

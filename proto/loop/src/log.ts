@@ -4,9 +4,11 @@
 // simulation gets the same deaths. Checkpoints every `checkEvery` ticks locate a divergence.
 import { type Input, type RunConfig, type RunState, IDLE, createRun, step, stateHash, sanitize } from "./sim.ts";
 
+/** A log replays only under the rules it was recorded with. */
+export const LOG_VERSION = 2;
 export interface LogFrame { t: number; d: number; i: Input }
 export interface InputLog {
-  v: 1;
+  v: 2;                          // 2: the slice of 2026-10-23, with `drink` in the input and no `ready`
   cfg: RunConfig;
   frames: LogFrame[];
   checkpoints: { t: number; h: string }[];
@@ -14,10 +16,10 @@ export interface InputLog {
 }
 export function inputsEqual(a: Input, b: Input): boolean {
   return a.mx === b.mx && a.my === b.my && a.aim === b.aim && a.ax === b.ax && a.ay === b.ay
-    && a.fire === b.fire && a.skill === b.skill && a.recall === b.recall && a.ready === b.ready;
+    && a.fire === b.fire && a.skill === b.skill && a.recall === b.recall && a.drink === b.drink;
 }
 function copy(i: Input): Input {
-  return { mx: i.mx, my: i.my, aim: i.aim, ax: i.ax, ay: i.ay, fire: i.fire, skill: i.skill, recall: i.recall, ready: i.ready };
+  return { mx: i.mx, my: i.my, aim: i.aim, ax: i.ax, ay: i.ay, fire: i.fire, skill: i.skill, recall: i.recall, drink: i.drink };
 }
 
 export class Recorder {
@@ -28,7 +30,7 @@ export class Recorder {
   /** Takes its own copy of the config, so the log is the run as created whatever the caller does later. */
   constructor(cfg: RunConfig, checkEvery = 600) {
     const own = structuredClone(cfg);
-    this.log = { v: 1, cfg: own, frames: [], checkpoints: [], end: null };
+    this.log = { v: LOG_VERSION, cfg: own, frames: [], checkpoints: [], end: null };
     this.last = own.delvers.map(() => copy(IDLE));
     this.checkEvery = checkEvery;
   }
@@ -56,6 +58,7 @@ export interface ReplayResult { state: RunState; hash: string; ok: boolean; dive
 /** Run the log through the simulation and compare every checkpoint and the end. A log without an
  *  end is replayed to its last frame or checkpoint, whichever is later, and must get there. */
 export function replay(log: InputLog, onTick?: (s: RunState) => void): ReplayResult {
+  if (log.v !== LOG_VERSION) throw new Error(`replay: log version ${String(log.v)}, this simulation plays version ${LOG_VERSION}`);
   const s = createRun(log.cfg);
   const cur: Input[] = log.cfg.delvers.map(() => copy(IDLE));
   const lastFrame = log.frames.length ? log.frames[log.frames.length - 1].t : 0;

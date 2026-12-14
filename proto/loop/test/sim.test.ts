@@ -1,12 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isqrt, sin, cos, toward, rotate, TURN, Q14, div, len, px } from "../src/fixed.ts";
+import { isqrt, sin, cos, toward, rotate, TURN, Q14, div, len, px, pps, TILE } from "../src/fixed.ts";
 import { Rng, seedFrom, hashInts } from "../src/rng.ts";
-import { genWorld, reachable, T_DOOR, MW, tileAt } from "../src/world.ts";
-import { createRun, step, stateHash, snapshot, restore, settle, freshKit, IDLE, type RunConfig, type Input } from "../src/sim.ts";
+import { genWorld, reachable, mapDigest, onPlate, pastDoor, pastWake, tileAt, T_FLOOR, T_WALL, MW, MH } from "../src/world.ts";
+import { createRun, step, stateHash, snapshot, restore, settle, freshKit, IDLE, type RunConfig, type RunState, type Input, type Enemy } from "../src/sim.ts";
 import { Recorder, replay } from "../src/log.ts";
-import { SCENARIOS, configFor, squadFor, playRun, resumeCheck } from "../src/bench.ts";
-import { TILE } from "../src/fixed.ts";
+import { SCENARIOS, squadFor, playRun, resumeCheck, roomsFor } from "../src/bench.ts";
 import * as C from "../src/content.ts";
 
 test("fixed: isqrt is the exact floor and the sine table keeps its symmetries", () => {
@@ -35,25 +34,61 @@ test("rng: a stream is reproducible and below(n) stays in range", () => {
   assert.deepEqual(seedFrom(5), seedFrom(5));
 });
 
-test("world: every seed yields a dungeon where the hall reaches the chamber through a sealed door", () => {
+test("world: every seed yields a dungeon where the hall reaches the plate, and the door alone stands before the Turnkey", () => {
   for (let seed = 0; seed < 60; seed++) {
     const w = genWorld(hashInts(0x77, seed));
+    const D = w.door, r4 = w.rooms[4], br = w.rooms[5];
     assert.equal(w.rooms.length, 6);
-    assert.ok(w.route.length >= 11 && w.route.length <= 13, `seed ${seed}: route has ${w.route.length} points`);
-    assert.ok(w.plateIndex > 0 && w.plateIndex < w.route.length - 1);
-    assert.ok(w.door.cells.some(([tx, ty]) => tileAt(w, tx, ty) === T_DOOR), `seed ${seed}: no door tile`);
-    assert.ok(reachable(w, [w.rooms[0].cx, w.rooms[0].cy], w.door.inside), `seed ${seed}: chamber unreachable`);
-    assert.ok(w.bossMask[w.door.inside[1] * MW + w.door.inside[0]] === 1);
-    assert.ok(w.bossMask[w.door.plate[1] * MW + w.door.plate[0]] === 0, `seed ${seed}: the plate is inside the chamber`);
+    assert.equal(D.x, br.x - 2); assert.equal(D.y0, r4.cy - 1); assert.equal(D.y1, r4.cy + 1);
+    for (let ty = D.y0; ty <= D.y1; ty++) assert.equal(tileAt(w, D.x, ty), T_FLOOR, `seed ${seed}: the door stands on floor`);
+    assert.equal(tileAt(w, D.x, D.y0 - 1), T_WALL); assert.equal(tileAt(w, D.x, D.y1 + 1), T_WALL);   // the corridor's only tiles at that column
+    assert.ok(reachable(w, [w.rooms[0].cx, w.rooms[0].cy], [D.x - 1, r4.cy]), `seed ${seed}: the plate is unreachable`);
+    assert.ok(reachable(w, [D.x + 1, r4.cy], [br.cx, br.cy]), `seed ${seed}: the Turnkey is unreachable from the door`);
+    assert.ok(onPlate(w, ...D.plateCentre));
+    assert.ok(!onPlate(w, D.plate.x1, D.plateCentre[1]) && !onPlate(w, D.plate.x0 - 1, D.plateCentre[1]));
+    assert.deepEqual(w.route[w.plateIndex], D.plateCentre);
+    const [ix, iy] = w.route[w.plateIndex + 1];
+    assert.ok(pastDoor(w, ix, C.DELVER.hw) && !pastWake(w, ix, iy), "the first waypoint inside is past the door and short of the threshold");
+    assert.ok(pastWake(w, ...w.route[w.route.length - 1]));
   }
 });
 
-function party(seedN: number, n = 4): RunConfig {
+// Two of the slice's own dungeons, read out of proto/visual/index.html through its __oub.mapdump() hook.
+const SLICE = [
+  { seed: 0x0b11e77e, rooms: [[4, 27, 9, 7, 8, 30], [18, 20, 11, 9, 23, 24], [34, 21, 13, 9, 40, 25], [53, 20, 11, 11, 58, 25], [70, 20, 13, 9, 76, 24], [88, 20, 21, 15, 98, 27]], door: [86, 23, 25], plate: [1344, 368, 32, 48], boss: [1576, 440], floor: 882, wall: 310, digest: 4057461311 },
+  { seed: 0x89e1e8c5, rooms: [[4, 27, 9, 7, 8, 30], [18, 32, 11, 9, 23, 36], [33, 30, 13, 9, 39, 34], [51, 23, 11, 11, 56, 28], [66, 31, 13, 9, 72, 35], [83, 22, 21, 15, 93, 29]], door: [81, 34, 36], plate: [1264, 544, 32, 48], boss: [1496, 472], floor: 917, wall: 318, digest: 431514616 },
+];
+test("world: the same seed gives the slice's dungeon tile for tile, door and plate included", () => {
+  for (const f of SLICE) {
+    const w = genWorld(f.seed), p = w.door.plate;
+    assert.deepEqual(w.rooms.map((r) => [r.x, r.y, r.w, r.h, r.cx, r.cy]), f.rooms);
+    assert.deepEqual([w.door.x, w.door.y0, w.door.y1], f.door);
+    assert.deepEqual([p.x0 / 256, p.y0 / 256, (p.x1 - p.x0) / 256, (p.y1 - p.y0) / 256], f.plate);
+    assert.equal(w.tiles.reduce((a, v) => a + (v === T_FLOOR ? 1 : 0), 0), f.floor);
+    assert.equal(w.tiles.reduce((a, v) => a + (v === T_WALL ? 1 : 0), 0), f.wall);
+    assert.equal(mapDigest(w), f.digest, "every one of the 7,680 tiles");
+    const s = createRun({ seed: { ...seedFrom(1), dungeon: f.seed }, delvers: [{ name: "a", wager: freshKit(0, new Rng(1)) }] });
+    assert.deepEqual([s.boss.x / 256, s.boss.y / 256], f.boss);
+  }
+});
+
+function party(seedN: number, n = 4, extra: Partial<RunConfig> = {}): RunConfig {
   const rng = new Rng(seedN);
   const delvers = [];
-  for (let i = 0; i < n; i++) delvers.push({ name: "T" + i, wager: freshKit((i % 3) as C.SkillId, rng) });
-  return { seed: seedFrom(seedN), delvers, door: "sealed", hardTicks: 6000 };
+  for (let i = 0; i < n; i++) delvers.push({ name: "T" + i, wager: freshKit((i % 3) as C.SkillId, rng), potions: 2 });
+  return { seed: seedFrom(seedN), delvers, hardTicks: 6000, ...extra };
 }
+const idle = (n: number): Input[] => Array.from({ length: n }, () => IDLE);
+const hold = (o: Partial<Input>): Input => ({ ...IDLE, ...o });
+/** An empty dungeon: no packs, so a test can place exactly the enemies it wants. */
+function empty(seedN: number, n = 1, extra: Partial<RunConfig> = {}): RunState { return createRun(party(seedN, n, { packScale: 0, ...extra })); }
+function place(s: RunState, kind: C.EnemyKind, x: number, y: number, over: Partial<Enemy> = {}): Enemy {
+  const D = C.ENEMY[kind];
+  const e: Enemy = { id: s.nextId++, kind, x, y, hp: D.hp, maxhp: D.hp, awake: true, cd: 1, dir: 1, face: 1, flash: 0, ph: 0, ...over };
+  s.enemies.push(e);
+  return e;
+}
+function toPlate(s: RunState, ids: number[]): void { const [x, y] = s.world.door.plateCentre; for (const i of ids) { s.delvers[i].x = x; s.delvers[i].y = y; } }
 
 test("determinism: the same seed and inputs give the same hash, and a different seed does not", () => {
   const cfg = party(1);
@@ -62,7 +97,8 @@ test("determinism: the same seed and inputs give the same hash, and a different 
   for (let t = 0; t < 900; t++) { step(a, sa.inputs(a)); step(b, sb.inputs(b)); }
   assert.equal(stateHash(a), stateHash(b));
   const c = createRun(party(2));
-  for (let t = 0; t < 900; t++) step(c, squadFor(SCENARIOS.party4, c.cfg, 2).inputs(c));
+  const sc = squadFor(SCENARIOS.party4, c.cfg, 2);
+  for (let t = 0; t < 900; t++) step(c, sc.inputs(c));
   assert.notEqual(stateHash(a), stateHash(c));
 });
 
@@ -80,6 +116,7 @@ test("replay: a whole run replays from its log to the same hash, checkpoints inc
   const bad = replay(tampered);
   assert.equal(bad.ok, false);
   assert.ok(bad.divergedAt !== null && bad.divergedAt >= from);
+  assert.throws(() => replay({ ...r.log, v: 1 as unknown as 2 }), /version/, "a log from the older rules is refused, not replayed wrong");
 });
 
 test("resume: a run killed at tick 600 and restored from its snapshot ends on the same hash", () => {
@@ -99,53 +136,59 @@ test("integers: garbage inputs never put a non-integer into the state or a delve
   for (let t = 0; t < 2000 && s.phase === "play"; t++) {
     const inputs = cfg.delvers.map((): Input => ({
       mx: (rng.below(3) - 1) as -1 | 0 | 1, my: (rng.below(3) - 1) as -1 | 0 | 1, aim: true,
-      ax: rng.below(10) === 0 ? (junk[rng.below(junk.length)] as number) : rng.below(MW * TILE), ay: rng.below(10) === 0 ? (junk[rng.below(junk.length)] as number) : rng.below(60 * TILE),
-      fire: true, skill: rng.below(8) === 0, recall: rng.below(40) === 0, ready: rng.below(3) === 0,
+      ax: rng.below(10) === 0 ? (junk[rng.below(junk.length)] as number) : rng.below(MW * TILE), ay: rng.below(10) === 0 ? (junk[rng.below(junk.length)] as number) : rng.below(MH * TILE),
+      fire: true, skill: rng.below(8) === 0, recall: rng.below(40) === 0, drink: rng.below(3) === 0,
     }));
     step(s, inputs);
     if (t % 50 === 0) stateHash(s);
-    for (const d of s.delvers) assert.ok(d.x >= 0 && d.y >= 0 && d.x < MW * TILE && d.y < 60 * TILE);
+    for (const d of s.delvers) assert.ok(d.x >= 0 && d.y >= 0 && d.x < MW * TILE && d.y < MH * TILE);
   }
   stateHash(s);
 });
 
 test("settlement: every wagered item of the dead is burned or pooled exactly once; prizes go only to qualified finishers", () => {
-  const cfg = party(11, 4);
-  const s = createRun(cfg);
-  for (let t = 0; t < 10; t++) step(s, [IDLE, IDLE, IDLE, IDLE]);
-  // hand-build an ending: 0 extracted and strong, 1 extracted and weak, 2 dead, 3 recalled with loot left behind
+  const s = createRun(party(11, 4));
+  for (let t = 0; t < 10; t++) step(s, idle(4));
+  // hand-build an ending: 0 extracted and strong, 1 extracted and weak, 2 dead to a Shade, 3 recalled with loot left behind
   s.delvers[0].status = "extracted"; s.delvers[0].dealt = 5000; s.delvers[0].carried = [{ id: "ring2", dur: 50 }];
   s.delvers[1].status = "extracted"; s.delvers[1].dealt = 100;
-  s.delvers[2].status = "dead"; s.delvers[2].fate = ["burn", "pool", "burn", "", "pool"];
-  s.delvers[3].status = "recalled"; s.leftBehind.push({ id: "wand2", dur: 40 });
+  s.delvers[2].status = "dead"; s.delvers[2].fate = ["burn", "pool", "burn", "", "pool"]; s.delvers[2].cause = "shade"; s.delvers[2].drank = 1; s.delvers[2].potions = 1;
+  s.delvers[3].status = "recalled"; s.delvers[3].potionsLeft = 2; s.leftBehind.push({ id: "wand2", dur: 40 });
   s.boss.dead = true; s.phase = "ended"; s.reason = "cleared";
   const poolIn = [{ id: "robe3", dur: 33 }];
   const r = settle(s, { poolIn, settleBlock: 1, fresh: { mode: "table" } });
-  assert.equal(r.deaths, 1); assert.equal(r.extracts, 2); assert.equal(r.recalls, 1);
+  assert.equal(r.deaths, 1); assert.equal(r.extracts, 2); assert.equal(r.recalls, 1); assert.equal(r.sealedOut, 0);
+  assert.deepEqual(r.causes, { forgotten: 0, shade: 1, gaoler: 0, turnkey: 0 });
   const dead = r.delvers[2];
-  assert.equal(dead.wager.length, 4);
+  assert.equal(dead.cause, "shade");
   assert.deepEqual(dead.wager.map((w) => w.fate), ["burn", "pool", "burn", "pool"]);
+  assert.deepEqual(dead.potions, { brought: 2, drunk: 1, kept: 0, lost: 1, left: 0 }, "the pouch dies with its owner");
+  assert.deepEqual(r.delvers[3].potions, { brought: 2, drunk: 0, kept: 2, lost: 0, left: 2 });
+  assert.equal(r.potionsBrought, 8); assert.equal(r.potionsDrunk, 1); assert.equal(r.potionsLost, 1);
   assert.equal(r.valueDestroyed, 120 * 2); assert.equal(r.valueRecycled, 120 * 2);
+  assert.equal(r.valueWagered, 4 * 480, "potions are no part of the value wagered");
   assert.equal(r.poolOut.length, 2, "the dead's pooled items wait for a later run");
-  assert.equal(r.valueWagered, 4 * 480);
   assert.equal(r.finishers, 2);
   assert.equal(r.qualified, 1, "the weak finisher is under the bar");
   assert.equal(r.bar, 2500, "half the upper-median finisher: contributions 100 and 5000");
-  assert.equal(r.freshItems, 6);
-  assert.equal(r.prizes, 6 + 1 + 1);
-  assert.equal(r.awarded, 8);
-  assert.equal(r.delvers[0].awarded.length, 8);
+  assert.equal(r.freshItems, 7, "a key, a tier 3, two tier 2 and three potions");
+  assert.equal(r.freshValue, 1290 + 1290 + 390 + 390 + 3 * 15);
+  assert.equal(r.prizes, 7 + 1 + 1);
+  assert.equal(r.awarded, 9);
+  assert.equal(r.delvers[0].awarded.length, 9);
+  assert.equal(r.delvers[0].awarded.filter((it) => it.id === "potion").length, 3);
   assert.equal(r.delvers[1].awarded.length, 0);
   assert.deepEqual(r.delvers[0].vaulted, [{ id: "ring2", dur: 50 }]);
   assert.equal(r.delvers[0].wager[0].item.dur, s.delvers[0].wager[0]!.dur - C.WEAR_PER_RUN);
-  // under a budget of half the value destroyed (120), the key and the tier-3 do not drop
+  // under a budget of half the value destroyed (120), only the potions fit
   const b = settle(s, { poolIn, settleBlock: 1, fresh: { mode: "budget", value: 120 } });
-  assert.equal(b.freshValue, 0); assert.equal(b.freshItems, 2, "only the draughts fit");
-  // nobody extracted: everything carries over
-  s.delvers[0].status = "dead"; s.delvers[0].fate = ["burn", "burn", "burn", "", "burn"]; s.delvers[1].status = "dead"; s.delvers[1].fate = ["burn", "burn", "burn", "", "burn"];
+  assert.equal(b.freshValue, 45); assert.equal(b.freshItems, 3);
+  // nobody extracted: the gear carries over, the potions do not
+  for (const i of [0, 1]) { s.delvers[i].status = "dead"; s.delvers[i].fate = ["burn", "burn", "burn", "", "burn"]; }
   const n = settle(s, { poolIn, settleBlock: 1, fresh: { mode: "table" } });
   assert.equal(n.awarded, 0);
-  assert.equal(n.poolOut.length, 2 + 6 + 1 + 1);
+  assert.equal(n.poolOut.length, 2 + 4 + 1 + 1);
+  assert.ok(n.poolOut.every((it) => it.id !== "potion"), "the pool holds gear, never consumables");
 });
 
 test("config: a run is a frozen copy of its config, the config is in the hash, and a bad config is refused", () => {
@@ -153,14 +196,17 @@ test("config: a run is a frozen copy of its config, the config is in the hash, a
   const a = createRun(cfg);
   cfg.danger = 999; cfg.seed.secret[0] ^= 1; cfg.delvers[0].wager[0] = null;   // the caller's object, after the fact
   const b = createRun(party(21, 2));
-  for (let t = 0; t < 300; t++) { step(a, [IDLE, IDLE]); step(b, [IDLE, IDLE]); }
+  for (let t = 0; t < 300; t++) { step(a, idle(2)); step(b, idle(2)); }
   assert.equal(stateHash(a), stateHash(b), "mutating the caller's config never reaches a live run");
   assert.throws(() => { (a.cfg as { danger?: number }).danger = 5; }, "the run's config is frozen");
-  const c = createRun({ ...party(21, 2), danger: 400 }), d = createRun({ ...party(21, 2), danger: 100 });
-  assert.notEqual(stateHash(c), stateHash(d), "two runs that differ only in a dial hash differently at tick 0");
-  for (const bad of [{ danger: 0.5 }, { hardTicks: Infinity }, { bossHpPerDelver: NaN }, { packScale: "300" as unknown as number }]) assert.throws(() => createRun({ ...party(21, 2), ...bad }), JSON.stringify(bad));
+  for (const dial of [{ danger: 400 }, { plateTicks: 60 }, { openTicks: 60 }, { bossHp: 1000 }, { packScale: 50 }, { hardTicks: 99 }]) {
+    assert.notEqual(stateHash(createRun(party(21, 2, dial))), stateHash(createRun(party(21, 2))), `a run that differs only in ${Object.keys(dial)[0]} hashes differently at tick 0`);
+  }
+  for (const bad of [{ danger: 0.5 }, { hardTicks: Infinity }, { bossHp: NaN }, { packScale: "300" as unknown as number }, { plateTicks: 0 }, { openTicks: -1 }]) assert.throws(() => createRun(party(21, 2, bad)), JSON.stringify(bad));
   assert.throws(() => createRun({ ...party(21, 2), seed: { ...seedFrom(21), secret: [1.5] } }));
   assert.throws(() => createRun({ ...party(21, 2), delvers: [{ name: "x", wager: [null, null, null, null, { id: "wand1", dur: 50 }] }] }), "an item in the wrong slot");
+  assert.throws(() => createRun({ ...party(21, 2), delvers: [{ name: "x", wager: [null, null, null, null, { id: "slip1", dur: 90 }] }] }), /nothing fettered/, "the skill alone is not a wager: the slice's gate lets nothing in with nothing fettered");
+  assert.throws(() => createRun({ ...party(21, 2), delvers: [{ name: "x", wager: freshKit(0, new Rng(1)), potions: 6 }] }), /pouch/);
   assert.throws(() => new Rng(1).below(1 << 21), "below() refuses what it cannot draw exactly");
 });
 
@@ -168,11 +214,11 @@ test("log: the recorder keeps canonical inputs, refuses out-of-order ticks, and 
   const cfg = party(22, 2);
   const s = createRun(cfg);
   const rec = new Recorder(cfg);
-  const junk = { mx: 1, my: 0, aim: true, ax: NaN, ay: 1e30, fire: true, skill: false, recall: false, ready: false } as unknown as Input;
+  const junk = { mx: 1, my: 0, aim: true, ax: NaN, ay: 1e30, fire: true, skill: false, recall: false, drink: false } as unknown as Input;
   for (let t = 0; t < 120; t++) step(s, rec.record(s, [junk, IDLE]));
   assert.equal(rec.log.frames.length, 1, "a NaN aim is canonical after the first frame, so it logs once");
   assert.equal(rec.log.frames[0].i.ax, 0);
-  assert.throws(() => rec.record({ ...s, tick: s.tick + 5 }, [IDLE, IDLE]), "a skipped tick is refused");
+  assert.throws(() => rec.record({ ...s, tick: s.tick + 5 }, idle(2)), "a skipped tick is refused");
   cfg.delvers[0].name = "changed";
   assert.equal(rec.log.cfg.delvers[0].name, "T0", "the log holds its own copy of the config");
   const r = playRun(SCENARIOS.party4, 6, []);
@@ -183,9 +229,192 @@ test("log: the recorder keeps canonical inputs, refuses out-of-order ticks, and 
   assert.equal(replay(noEnd).ok, true, "a log without an end replays to its last checkpoint or frame");
 });
 
-test("the door: a party readies on the plate, the door opens, seals, and the boss wakes for those inside", () => {
+test("the slice's numbers: feet, bolts, reload, Sunder, the mobs and the Turnkey's measure", () => {
+  assert.equal(C.DELVER.speed, pps(72)); assert.equal(C.DELVER.boltSpeed, pps(188)); assert.equal(C.DELVER.boltLife, 54);
+  assert.deepEqual(C.FIRE_TICKS_BY_RING, [16, 14, 12, 10]);
+  assert.equal(C.SKILL.sunder.cd, 480); assert.equal(C.SKILL.sunder.mult, 2);
+  assert.deepEqual([C.ENEMY.forgotten.hp, C.ENEMY.forgotten.fire, C.ENEMY.forgotten.boltSpeed, C.ENEMY.forgotten.dmg], [400, 63, pps(100), 110]);
+  assert.deepEqual([C.ENEMY.shade.hp, C.ENEMY.shade.fire, C.ENEMY.shade.boltSpeed, C.ENEMY.shade.dmg, C.ENEMY.shade.fan], [240, 90, pps(84), 100, 2]);
+  assert.deepEqual([C.ENEMY.gaoler.hp, C.ENEMY.gaoler.fire, C.ENEMY.gaoler.boltSpeed, C.ENEMY.gaoler.dmg, C.ENEMY.gaoler.ring], [1700, 138, pps(60), 150, 14]);
+  assert.equal(C.WAKE, px(150)); assert.equal(C.REACH, px(190));
+  assert.equal(C.PACKS.flat().reduce((a, [, n]) => a + n, 0), 23, "the slice's rooms hold twenty-three");
+  assert.equal(createRun(party(1)).enemies.length, 23);
+  assert.equal(roomsFor(4), 100, "four delvers meet the slice's rooms exactly");
+  assert.equal(C.bossHp(C.BOSS.hp, 4), 36000, "3,600 for four, as the slice measures him");
+  assert.equal(C.bossHp(C.BOSS.hp, 1), 19800); assert.equal(C.bossHp(C.BOSS.hp, 3), 30600); assert.equal(C.bossHp(C.BOSS.hp, 20), 122400);
+  // a tier-1 ring reloads in 0.22 s, which the slice's float timer makes fourteen ticks
+  const s = empty(40);
+  const aim = { aim: true, ax: s.delvers[0].x + px(50), ay: s.delvers[0].y, fire: true };
+  for (let t = 0; t < 60; t++) step(s, [hold(aim)]);
+  assert.equal(s.delvers[0].shots, 5, "ticks 1, 15, 29, 43 and 57");
+  // Sunder: five bolts at twice a bolt's damage, then eight seconds
+  const k = empty(41, 3);
+  step(k, [IDLE, IDLE, hold({ aim: true, ax: k.delvers[2].x + px(50), ay: k.delvers[2].y, skill: true })]);
+  const heavy = k.bullets.filter((b) => b.kind === "bolt_heavy");
+  assert.equal(heavy.length, 5); assert.ok(heavy.every((b) => b.dmg === 240 && b.life === 51));
+  assert.equal(k.delvers[2].scd, 480);
+});
+
+test("potions: a third of max health over two seconds, one at a time, and no regeneration in a fight", () => {
+  const s = empty(30);
+  const d = s.delvers[0];
+  assert.equal(d.potions, 2); assert.equal(d.maxhp, 1000);
+  d.hp = 500;
+  step(s, [hold({ drink: true })]);
+  assert.equal(d.potions, 1); assert.equal(d.drank, 1); assert.equal(d.drink, 119); assert.equal(d.dcd, 165);
+  step(s, [hold({ drink: true })]);
+  assert.equal(d.potions, 1, "one at a time");
+  for (let t = 0; t < 118; t++) step(s, idle(1));
+  assert.equal(d.drink, 0);
+  assert.equal(d.hp, 500 + 333, "exactly a third, floored, after 120 ticks");
+  // not again for forty-five ticks after the last of it
+  for (let t = 0; t < 45; t++) step(s, [hold({ drink: true })]);
+  assert.equal(s.tick, 165); assert.equal(d.potions, 1); assert.equal(d.dcd, 1);
+  step(s, [hold({ drink: true })]);
+  assert.equal(d.potions, 0, "the second drink starts 165 ticks after the first");
+  step(s, [hold({ drink: true })]);
+  assert.equal(d.drank, 2); assert.equal(d.potions, 0, "an empty pouch pours nothing");
+  // the regen rule: nothing within four seconds of a bolt fired, half a point a second after
+  const r = empty(31), e = r.delvers[0];
+  step(r, [hold({ aim: true, ax: e.x + px(50), ay: e.y, fire: true })]);
+  assert.equal(e.calmAt, 1);
+  e.hp = 500;
+  for (let t = 0; t < 240; t++) step(r, idle(1));
+  assert.equal(e.hp, 500, "nothing for 240 ticks after the shot");
+  for (let t = 0; t < 120; t++) step(r, idle(1));
+  assert.equal(e.hp, 510, "then a tenth of a point every twelve ticks: half a point a second");
+  // a full pouch leaves a potion on the floor; a potion bag fills a pouch with room
+  const b = empty(32, 2, { delvers: [{ name: "full", wager: freshKit(0, new Rng(1)), potions: 5 }, { name: "room", wager: freshKit(0, new Rng(2)), potions: 4 }] });
+  b.delvers[1].x = b.delvers[0].x + px(40);
+  b.bags.push({ id: b.nextId++, x: b.delvers[0].x, y: b.delvers[0].y, vx: 0, vy: 0, item: null, t: 30 });
+  b.bags.push({ id: b.nextId++, x: b.delvers[1].x, y: b.delvers[1].y, vx: 0, vy: 0, item: null, t: 30 });
+  step(b, idle(2));
+  assert.equal(b.delvers[0].potions, 5); assert.equal(b.delvers[1].potions, 5); assert.equal(b.bags.length, 1);
+});
+
+test("potions: a recall brings back only as many as were brought; death takes the pouch", () => {
+  const s = empty(33);
+  const d = s.delvers[0];
+  d.potions = 4;                                            // brought two, found two
+  for (let t = 0; t < C.RECALL.ticks; t++) step(s, [hold({ recall: true })]);
+  assert.equal(d.status, "recalled"); assert.equal(d.potions, 2); assert.equal(d.potionsLeft, 2);
+  const r = settle(s, { poolIn: [], settleBlock: 1, fresh: { mode: "table" } });
+  assert.deepEqual(r.delvers[0].potions, { brought: 2, drunk: 0, kept: 2, lost: 0, left: 2 });
+  assert.equal(r.reason, "empty");
+});
+
+test("the mobs: the Forgotten lead their shots, a Shade fans five, a Gaoler rings fourteen and the last one leaves a potion", () => {
+  const s = empty(50);
+  const d = s.delvers[0];
+  place(s, "forgotten", d.x, d.y - px(40), { cd: 3 });
+  for (let t = 0; t < 3; t++) step(s, [hold({ mx: 1 })]);   // walking right as the bolt leaves
+  const bone = s.bullets.filter((b) => b.kind === "bone");
+  assert.equal(bone.length, 1);
+  assert.equal(bone[0].src, "forgotten"); assert.equal(bone[0].dmg, 110);
+  assert.ok(bone[0].vx > 0 && bone[0].vy > 0, "aimed ahead of the delver, not at it");
+  assert.ok(Math.abs(len(bone[0].vx, bone[0].vy) - pps(100)) <= 2);
+  // standing still, the same shot goes straight down
+  const still = empty(50);
+  place(still, "forgotten", still.delvers[0].x, still.delvers[0].y - px(40));
+  step(still, idle(1));
+  assert.equal(still.bullets[0].vx, 0);
+  const f = empty(51);
+  place(f, "shade", f.delvers[0].x, f.delvers[0].y - px(40));
+  step(f, idle(1));
+  const fan = f.bullets.filter((b) => b.kind === "purple");
+  assert.equal(fan.length, 5); assert.ok(fan.every((b) => b.dmg === 100 && b.src === "shade"));
+  assert.equal(new Set(fan.map((b) => b.vx)).size, 5, "five different directions");
+  const g = empty(52);
+  const first = place(g, "gaoler", g.delvers[0].x, g.delvers[0].y - px(40));
+  const last = place(g, "gaoler", g.delvers[0].x + px(30), g.delvers[0].y - px(40), { cd: 500 });
+  step(g, idle(1));
+  const ring = g.bullets.filter((b) => b.kind === "red");
+  assert.equal(ring.length, 14); assert.ok(ring.every((b) => b.dmg === 150 && b.src === "gaoler"));
+  // kill both: only the last Gaoler is sure to leave a potion
+  first.hp = 1; last.hp = 1; g.bullets = [];
+  const at = (e: Enemy): Input => hold({ aim: true, ax: e.x, ay: e.y - C.ENEMY.gaoler.shotY, fire: true });
+  for (let t = 0; t < 40 && g.enemies.includes(first); t++) step(g, [at(first)]);
+  assert.ok(!g.enemies.includes(first) && g.enemies.includes(last));
+  const before = g.bags.filter((b) => b.item === null).length;
+  for (let t = 0; t < 40 && g.enemies.includes(last); t++) step(g, [at(last)]);
+  assert.equal(g.enemies.length, 0);
+  assert.ok(g.bags.filter((b) => b.item === null).length > before, "the last Gaoler always leaves a potion");
+});
+
+test("the plate: three seconds on it, whoever is on it goes through, the rest recall, and the Turnkey is measured to the head-count", () => {
+  const s = empty(60, 4);
+  const [a, b, c, out] = s.delvers;
+  c.potions = 5;                                            // c brought two and found three
+  toPlate(s, [0, 1]);
+  for (let t = 0; t < 100; t++) step(s, idle(4));
+  assert.equal(s.door.t, 100); assert.equal(s.door.n, 2); assert.equal(s.door.phase, "shut");
+  // stepping off resets the clock: both walk left off the plate
+  for (let t = 0; t < 30; t++) step(s, [hold({ mx: -1 }), hold({ mx: -1 }), IDLE, IDLE]);
+  assert.ok(!onPlate(s.world, a.x, a.y)); assert.equal(s.door.t, 0); assert.equal(s.door.n, 0);
+  toPlate(s, [0, 1, 2]);
+  for (let t = 0; t < C.DOOR.plateTicks - 1; t++) step(s, idle(4));
+  assert.equal(s.door.phase, "shut"); assert.equal(s.door.t, 179);
+  // no recall trick on the way in: c holds recall as the plate fires
+  step(s, [IDLE, IDLE, hold({ recall: true }), IDLE]);
+  assert.equal(s.door.phase, "open"); assert.equal(s.door.n, 3);
+  assert.ok(a.through && b.through && c.through);
+  assert.equal(out.status, "recalled"); assert.ok(out.sealedOut, "the one not on the plate is recalled with the wager and no loot");
+  assert.equal(s.boss.maxhp, C.bossHp(C.BOSS.hp, 3)); assert.equal(s.boss.hp, 30600);
+  assert.ok(!s.boss.awake);
+  // a walks through and stops short of the threshold; b and c stand still, and are pulled in when the three seconds are up
+  let ticks = 0;
+  while (s.door.phase === "open" && ticks < 400) { step(s, [ticks < 40 ? hold({ mx: 1 }) : IDLE, IDLE, hold({ recall: true }), IDLE]); ticks++; }
+  assert.equal(ticks, C.DOOR.openTicks, "the door waits three seconds for those who went through, no longer");
+  assert.ok(pastDoor(s.world, a.x, C.DELVER.hw) && !pastWake(s.world, a.x, a.y), "a walked through on its own feet");
+  assert.equal(s.door.phase, "sealed"); assert.equal(s.door.n, 3);
+  for (const d of [a, b, c]) { assert.ok(pastDoor(s.world, d.x, C.DELVER.hw), `${d.name} is inside`); assert.equal(d.status, "in"); }
+  assert.equal(c.recall, 0, "no recall once through the door");
+  // the Turnkey sleeps until one of them crosses his threshold
+  assert.ok(!s.boss.awake);
+  a.x = s.world.wake.x + px(2); a.y = s.world.rooms[5].cy * TILE;
+  step(s, idle(4));
+  assert.ok(s.boss.awake);
+  const r = settle(s, { poolIn: [], settleBlock: 1, fresh: { mode: "table" } });
+  assert.equal(r.sealedOut, 1); assert.equal(r.recalls, 0); assert.equal(r.through, 3);
+});
+
+test("the plate: the door seals as soon as everyone who went through is past it, and measures the Turnkey to who is inside", () => {
+  const s = empty(61, 2);
+  toPlate(s, [0, 1]);
+  for (let t = 0; t < C.DOOR.plateTicks; t++) step(s, idle(2));
+  assert.equal(s.door.phase, "open"); assert.equal(s.boss.maxhp, C.bossHp(C.BOSS.hp, 2));
+  s.delvers[1].hp = 0; s.delvers[1].status = "dead";        // one falls in the doorway
+  let ticks = 0;
+  while (s.door.phase === "open" && ticks < 400) { step(s, [hold({ mx: 1 }), IDLE]); ticks++; }
+  assert.ok(ticks < 60, `sealed after ${ticks} ticks, as soon as the one left was through`);
+  assert.equal(s.door.n, 1); assert.equal(s.boss.maxhp, C.bossHp(C.BOSS.hp, 1));
+  // sealed for good: nothing walks back out
+  for (let t = 0; t < 120; t++) step(s, [hold({ mx: -1 }), IDLE]);
+  assert.ok(pastDoor(s.world, s.delvers[0].x, C.DELVER.hw));
+});
+
+test("the Roll: a death records who fired the bolt, and the result names the killer", () => {
+  const s = empty(70);
+  const d = s.delvers[0];
+  d.hp = 50; d.carried = [{ id: "ring2", dur: 44 }];
+  place(s, "shade", d.x, d.y - px(30));
+  for (let t = 0; t < 120 && d.status === "in"; t++) step(s, idle(1));
+  assert.equal(d.status, "dead"); assert.equal(d.cause, "shade");
+  assert.equal(s.phase, "ended"); assert.equal(s.reason, "wiped");
+  assert.ok(s.bags.some((b) => b.item?.id === "ring2"), "what was carried stays where it fell");
+  const r = settle(s, { poolIn: [], settleBlock: 1, fresh: { mode: "table" } });
+  assert.equal(r.delvers[0].cause, "shade"); assert.equal(r.causes.shade, 1);
+  assert.equal(C.KILLER_NAMES[r.delvers[0].cause as C.Killer], "a Shade");
+  assert.equal(r.delvers[0].potions.lost, 2);
+  assert.equal(r.valueDestroyed + r.valueRecycled, 480);
+});
+
+test("a shard: bots reach the plate, go through together and wake the Turnkey measured to them", () => {
   const r = playRun(SCENARIOS.party4, 5, []);
-  assert.ok(r.state.door.phase === "sealed" || r.state.reason === "halt", `door ${r.state.door.phase}, ${r.state.reason}`);
-  if (r.state.door.phase === "sealed") assert.ok(r.state.boss.awake);
+  assert.ok(r.result.through >= 1, `through ${r.result.through}, ${r.state.reason}`);
+  assert.equal(r.state.door.phase, "sealed");
+  assert.ok(r.state.boss.awake || r.state.reason === "wiped");
+  assert.equal(r.state.boss.maxhp, C.bossHp(C.BOSS.hp, r.state.door.n));
+  assert.equal(r.result.deaths + r.result.extracts + r.result.sealedOut + r.result.recalls + r.result.halted, 4, "every delver has exactly one fate");
 });
 export {};

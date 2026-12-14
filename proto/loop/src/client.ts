@@ -2,12 +2,12 @@
 // simulation hands it from the art bank's sprites, feeds it the player's input, records the log,
 // and can play any saved log back and say whether this browser agrees with the hash.
 import { createRun, step, settle, stateHash, freshKit, IDLE, type RunState, type Input, type RunConfig, type RunResult, type Event, type Delver } from "./sim.ts";
-import { Recorder, type InputLog } from "./log.ts";
+import { Recorder, LOG_VERSION, type InputLog } from "./log.ts";
 import { Squad, PROFILE } from "./bots.ts";
 import { Rng, seedFrom, hashInts } from "./rng.ts";
 import * as C from "./content.ts";
 import { ONE, TILE } from "./fixed.ts";
-import { MW, MH, T_FLOOR, T_WALL, T_DOOR, tileAt, inBossRoom, tileCentre, type World } from "./world.ts";
+import { MW, MH, T_FLOOR, T_WALL, tileAt, onPlate, type World } from "./world.ts";
 
 declare const OUB_ART: any;
 const A = OUB_ART;
@@ -36,7 +36,7 @@ function buildSprites(): void {
   S.forgotten = bundle(look("forgotten", null)); S.shade = bundle(look("shade", null)); S.gaoler = bundle(look("gaoler", null)); S.turnkey = bundle(look("turnkey", null));
   S.torch = [0, 1, 2].map((f) => look("torch", null, f));
   S.bag = [null, look("bag", null), look("bag", "Tier II"), look("bag", "Tier III")];
-  S.grave = look("grave", null); S.bone = look("bone", null); S.skull = look("skull", null); S.flask = look("draught", null);
+  S.grave = look("grave", null); S.bone = look("bone", null); S.skull = look("skull", null); S.flask = look("draught", null); S.portcullis = look("portcullis", null);
   S.b = { bolt: look("bolt", null), bolt2: look("bolt", "Bolt II"), ally: look("bolt", "Other delvers"), bolt_heavy: look("bolt_heavy", null), bone: look("orb", null), purple: look("orb", "Shade shot"), red: look("orb", "Blood shot"), orange: look("orb", "Ember shot"), big: look("orb_heavy", null) };
   S.bcol = { bolt: "#5fd1b5", bolt2: "#5fd1b5", ally: "#2f8f83", bolt_heavy: "#5fd1b5", bone: "#d9cfb4", purple: "#a678e0", red: "#c22a3a", orange: "#e8822e", big: "#e8822e" };
   S.icon = {};
@@ -54,11 +54,11 @@ function prerender(w: World): void {
   const at = (x: number, y: number): number => tileAt(w, x, y);
   for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
     const t = at(x, y), px = x * 16, py = y * 16;
-    if (t === T_FLOOR || t === T_DOOR) {
+    if (t === T_FLOOR) {
       const fv = rng(); g.drawImage(TILES.floor[fv < .86 ? (fv * 30 | 0) % 3 : fv < .93 ? 3 : 4], px, py);
       if (at(x, y - 1) === T_WALL) { g.fillStyle = "rgba(8,6,14,.45)"; g.fillRect(px, py, 16, 3); g.fillStyle = "rgba(8,6,14,.25)"; g.fillRect(px, py + 3, 16, 2); }
     } else if (t === T_WALL) {
-      if (at(x, y + 1) === T_FLOOR || at(x, y + 1) === T_DOOR) {
+      if (at(x, y + 1) === T_FLOOR) {
         g.drawImage(TILES.face[(x + y) & 1], px, py);
         if ((x * 7 + y * 13) % 5 === 0) torches.push({ x: px + 8, y: py + 8, ph: (x * 31 + y * 17) % 64 });
       } else {
@@ -90,13 +90,14 @@ let mode: Mode = "hall";
 let run: RunState | null = null, squad: Squad | null = null, rec: Recorder | null = null, result: RunResult | null = null;
 let replayLog: InputLog | null = null, replayFi = 0, replayCi = 0, replayCur: Input[] = [], replayBad: number | null = null;
 let pool: C.Item[] = [], vault: C.Item[] = [], wager: (C.Item | null)[] = [], skillSel: C.SkillId = 0, partySize = 4, runNo = 0, hash = "";
+let stock = 2;   // potions in the strongbox: the slice's Quill mints two with the first kit
 const kitRng = new Rng(0x0b11e77e);
 let followId = 0, fast = false, autopilot = false;
 const canvas = $("game") as HTMLCanvasElement, ctx = canvas.getContext("2d")!, stage = $("stage");
 const buf = cv(320, 200), bx = buf.getContext("2d")!, dk = cv(320, 200), dctx = dk.getContext("2d")!;
 let zoom = 2;
 const keys: Record<string, boolean> = {};
-const mouse = { bx: 0, by: 0, seen: false }; let mouseDown = false, autoFire = false, skillHit = false, hudDirty = true;
+const mouse = { bx: 0, by: 0, seen: false }; let mouseDown = false, autoFire = false, skillHit = false, drinkHit = false, hudDirty = true;
 const fx = { shake: 0, flash: 0, parts: [] as any[], texts: [] as any[], mend: null as any, log: [] as string[], cam: { x: 0, y: 0 }, camx: 0, camy: 0 };
 
 function log(s: string): void { fx.log.unshift(s); if (fx.log.length > 6) fx.log.pop(); hudDirty = true; }
@@ -121,9 +122,11 @@ function bestWager(): void {
 function startRun(): void {
   runNo++;
   bestWager();
-  const delvers = [{ name: "You", wager: wager.map((it) => (it ? { ...it } : null)) }];
-  for (let i = 1; i < partySize; i++) delvers.push({ name: NAMES[(i - 1) % NAMES.length], wager: freshKit(((i + 2) % 3) as C.SkillId, kitRng) });
-  const cfg: RunConfig = { seed: seedFrom(hashInts(0x10ad, runNo, partySize)), delvers, door: "sealed", packScale: partySize >= 20 ? 300 : partySize >= 8 ? 200 : 100 };
+  const pouch = Math.min(C.POTION.pouch, stock); stock -= pouch;   // up to five come with you; the rest wait in the strongbox
+  const delvers = [{ name: "You", wager: wager.map((it) => (it ? { ...it } : null)), potions: pouch }];
+  for (let i = 1; i < partySize; i++) delvers.push({ name: NAMES[(i - 1) % NAMES.length], wager: freshKit(((i + 2) % 3) as C.SkillId, kitRng), potions: 2 });
+  // the rooms are measured to the head-count as the Turnkey is, so four meet the slice's rooms exactly
+  const cfg: RunConfig = { seed: seedFrom(hashInts(0x10ad, runNo, partySize)), delvers, packScale: 40 + 15 * partySize };
   run = createRun(cfg);
   squad = new Squad(cfg, cfg.delvers.map((_, i) => (i === 0 ? null : { ...PROFILE, skill: [90, 35, 60, 75, 45][i % 5] })), hashInts(0xb075, runNo));
   rec = new Recorder(cfg);
@@ -148,8 +151,8 @@ function playerInput(): Input {
   const d = me();
   if (!d || !run) return IDLE;
   const mx = ((keys.d || keys.arrowright) ? 1 : 0) - ((keys.a || keys.arrowleft) ? 1 : 0), my = ((keys.s || keys.arrowdown) ? 1 : 0) - ((keys.w || keys.arrowup) ? 1 : 0);
-  const i: Input = { mx: mx as -1 | 0 | 1, my: my as -1 | 0 | 1, aim: mouse.seen, ax: Math.round((mouse.bx + fx.camx) * ONE), ay: Math.round((mouse.by + fx.camy) * ONE), fire: mouseDown || autoFire, skill: skillHit, recall: !!keys.r, ready: !!keys.e };
-  skillHit = false;
+  const i: Input = { mx: mx as -1 | 0 | 1, my: my as -1 | 0 | 1, aim: mouse.seen, ax: Math.round((mouse.bx + fx.camx) * ONE), ay: Math.round((mouse.by + fx.camy) * ONE), fire: mouseDown || autoFire, skill: skillHit, recall: !!keys.r, drink: drinkHit };
+  skillHit = false; drinkHit = false;
   return i;
 }
 function tick(): void {
@@ -176,10 +179,10 @@ function onEvent(e: Event): void {
     case "hit": addText(P(e.x) - 6, P(e.y) - 22, "-" + Math.round(e.dmg / 10), PAL.e, 34); if (isMe(e.who)) fx.shake = Math.max(fx.shake, 3); break;
     case "hurt": if (e.owner === 0) addText(P(e.x) - 4 + (e.boss ? Math.random() * 16 - 8 : 0), P(e.y) - (e.boss ? 34 : 22), String(Math.round(e.dmg / 10)), PAL.B, 26); break;
     case "die": puff(P(e.x), P(e.y) - 6, 26, [PAL.o, PAL.y, PAL.r, PAL["5"]], 1.4, 34); fx.shake = Math.max(fx.shake, 6); addText(P(e.x), P(e.y) - 30, nameOf(e.who) + " forgotten", PAL.e, 120);
-      log(`${nameOf(e.who)} is forgotten. ${e.burned} burned, ${e.pooled} to the pool.`); break;
+      log(`${nameOf(e.who)} fell to ${e.by ? C.KILLER_NAMES[e.by] : "the dark"}. ${e.burned} burned, ${e.pooled} to the pool${e.potions ? `, ${e.potions} potion${e.potions === 1 ? "" : "s"} lost` : ""}.`); break;
     case "kill": puff(P(e.x), P(e.y) - 6, 14, e.kind === "shade" ? [PAL.P, PAL.p, "#fff"] : e.kind === "gaoler" ? [PAL.R, PAL.m, PAL.i] : [PAL.b, PAL.n, PAL.B]); break;
     case "gone": puff(P(e.x), P(e.y), 2, [S.bcol[e.kind] ?? "#fff"], .5, 8); break;
-    case "wake": fx.shake = 5; addText(P(r.boss.x), P(r.boss.y) - 44, "The Turnkey wakes", PAL.o, 110); log(`The Turnkey wakes for ${e.n}. No recall now: break him or be forgotten.`); break;
+    case "wake": fx.shake = 5; addText(P(r.boss.x), P(r.boss.y) - 44, "The Turnkey wakes", PAL.o, 110); log(`The Turnkey wakes, measured to ${e.n}. Break him or be forgotten.`); break;
     case "phase": fx.shake = 6; addText(P(e.x), P(e.y) - 44, e.phase === 2 ? "He rattles his keys" : "The last lock", PAL.o, 110); break;
     case "bossdead": fx.shake = 12; fx.flash = 14; puff(P(e.x), P(e.y) - 10, 90, [PAL.G, PAL.g, PAL.y, PAL.o, "#fff"], 2.6, 50); addText(P(e.x), P(e.y) - 40, "The Turnkey breaks open", PAL.G, 150); log("The Turnkey breaks open."); break;
     case "portal": log("The seal opens. Stand on it to extract."); break;
@@ -188,11 +191,15 @@ function onEvent(e: Event): void {
     case "sunder": fx.shake = Math.max(fx.shake, 2); puff(P(e.x), P(e.y) - 5, 10, [PAL.T, "#fff"], 1.2, 14); break;
     case "recallbroken": if (isMe(e.who)) { const m = me()!; addText(P(m.x), P(m.y) - 32, "Recall broken", PAL.e, 50); } break;
     case "recalled": log(`${nameOf(e.who)} recalls${e.left ? `, leaving ${e.left} behind` : ""}.`); break;
-    case "sealedout": log(`${nameOf(e.who)} is shut out by the door and recalled.`); break;
+    case "sealedout": log(`${nameOf(e.who)} was not on the plate and recalls: wager kept, nothing taken.`); break;
+    case "drink": puff(P(e.x), P(e.y) - 6, 8, [PAL.e, "#fff"], .6, 16); if (isMe(e.who)) { log(`You drink. ${e.left} left in the pouch.`); hudDirty = true; } break;
+    case "plate": fx.shake = Math.max(fx.shake, 3); log(`The door opens for ${e.n}. Whoever was not on the plate recalls.`); hudDirty = true; break;
+    case "sealed": log(`The door seals behind ${e.n}. No one enters now.`); hudDirty = true; break;
+    case "pulled": break;
     case "extract": log(`${nameOf(e.who)} extracts with ${e.carried} piece${e.carried === 1 ? "" : "s"}.`); puff(P(r.boss.hx), P(r.boss.hy) - 6, 20, [PAL.T, "#fff"], 1.6, 30); break;
-    case "pickup": if (isMe(e.who)) addText(P(e.x), P(e.y) - 22, e.item ? "+" + C.ITEMS[e.item.id].name : "+40", e.item ? (C.ITEMS[e.item.id].tier === 3 ? PAL.T : C.ITEMS[e.item.id].tier === 2 ? PAL.o : PAL.b) : PAL.H, 80); hudDirty = true; break;
-    case "full": if (isMe(e.who)) addText(P(e.x), P(e.y) - 22, "Pack full", PAL["6"], 50); break;
-    case "door": log(e.phase === "counting" ? "The door counts down: ten seconds, or everyone ready." : e.phase === "open" ? "The door opens. Three seconds." : "The door seals."); hudDirty = true; break;
+    case "pickup": if (isMe(e.who)) addText(P(e.x), P(e.y) - 22, e.item ? "+" + C.ITEMS[e.item.id].name : "+1 potion", e.item ? (C.ITEMS[e.item.id].tier === 3 ? PAL.T : C.ITEMS[e.item.id].tier === 2 ? PAL.o : PAL.b) : PAL.H, 80); hudDirty = true; break;
+    case "full": if (isMe(e.who)) addText(P(e.x), P(e.y) - 22, e.pouch ? "Pouch full" : "Pack full", PAL["6"], 50); break;
+
     case "halt": log(`Ten minutes. The run halts where it stands; ${e.n} leave with their wager and nothing else.`); break;
     case "spawn": puff(P(e.x), P(e.y) - 6, 10, [PAL.P, PAL.p]); break;
   }
@@ -215,26 +222,27 @@ function finish(): void {
   for (const it of r.awarded) rows.push([S.icon[it.id], C.ITEMS[it.id].name, "Won", "won"]);
   let title: string, sub: string, note: string, btn: string, cls: string;
   if (r.status === "dead") {
-    title = "Forgotten"; sub = "What you died wearing is no longer yours."; cls = "dead";
+    title = "Forgotten"; sub = `You fell to ${r.cause ? C.KILLER_NAMES[r.cause] : "the dark"}. What you died wearing is no longer yours.`; cls = "dead";
     const b = r.wager.filter((w) => w.fate === "burn").length, p = r.wager.length - b;
-    note = `${b} burned for good, ${p} returned to the pool for whoever finishes a later run. ${m.carried.length ? "What you carried stays where it fell. " : ""}The run ended ${run.reason}: ${result.deaths} dead, ${result.extracts} extracted.`;
+    note = `${b} burned for good, ${p} returned to the pool for whoever finishes a later run. What you carried stays where it fell${r.potions.lost ? `, and ${r.potions.lost} potion${r.potions.lost === 1 ? "" : "s"} with it` : ""}. The run ended ${run.reason}: ${result.deaths} dead, ${result.extracts} extracted.`;
     btn = "Mint a fresh set and delve again";
   } else if (r.status === "extracted") {
     title = "Extracted"; sub = "You walked out. Everything you carried is yours."; cls = "out";
-    note = r.qualified ? `Above the bar with ${Math.round(r.contribution / 10)} contribution: ${r.awarded.length} of ${result.prizes} prizes rolled your way, weighted by the ${r.wagered} token you wagered.` : `Under the bar (${Math.round(result.bar / 10)} needed, you had ${Math.round(r.contribution / 10)}): no share of the ${result.prizes} prizes.`;
+    note = r.qualified ? `Above the bar with ${Math.round(r.contribution / 10)} contribution: ${r.awarded.length} of ${result.prizes} prizes rolled your way, weighted by the ${r.wagered} token you wagered.${r.potions.kept ? ` The ${r.potions.kept} in your pouch come home.` : ""}` : `Under the bar (${Math.round(result.bar / 10)} needed, you had ${Math.round(r.contribution / 10)}): no share of the ${result.prizes} prizes.`;
     btn = "Wager the best and delve again";
   } else if (r.status === "halted") {
     title = "Halted"; sub = "Ten minutes, and the run stopped where it stood."; cls = "out"; note = "You leave with your wager, worn, and nothing you carried."; btn = "Delve again";
   } else {
-    title = m.sealedOut ? "Shut out" : "Recalled"; sub = m.sealedOut ? "The door sealed with you outside." : "You got out alive. What you carried stays in the dark."; cls = "out";
-    note = "Only the seal lets you walk out with loot. Recall saves what you wagered and nothing else."; btn = "Delve again with the same wager";
+    title = m.sealedOut ? "Shut out" : "Recalled"; sub = m.sealedOut ? "The plate fired and you were not on it." : "You got out alive. What you carried stays in the dark."; cls = "out";
+    note = `Only the seal lets you walk out with loot. Recall saves what you wagered and nothing else${r.potions.kept ? `; the ${r.potions.kept} potion${r.potions.kept === 1 ? "" : "s"} you brought come back with you` : ""}${r.potions.left ? `; the ${r.potions.left} you found stay` : ""}.`; btn = "Delve again with the same wager";
   }
   showOverlay(cls, title, sub, rows, note, btn, () => {
     // the result lists only the slots that held something; put each piece back in its slot
     wager = [null, null, null, null, null];
     if (r.status !== "dead") for (const w of r.wager) wager[C.ITEMS[w.item.id].slot] = { ...w.item };
     for (const it of r.vaulted) vault.push({ ...it });
-    for (const it of r.awarded) vault.push({ ...it });
+    for (const it of r.awarded) { if (it.id === "potion") stock++; else vault.push({ ...it }); }
+    stock += r.potions.kept;
     if (r.status === "dead") mintFresh();
     mode = "hall"; $("overlay").hidden = true; showHall();
   });
@@ -259,7 +267,7 @@ function showHall(): void {
   bestWager();
   const ul = $("hallWager"); ul.textContent = "";
   wager.forEach((it, i) => { if (it) ul.append(fateRow(S.icon[it.id], C.ITEMS[it.id].name, `${C.SLOT_NAMES[i]} · ${it.dur}%`, "wear")); });
-  $("hallPool").textContent = `${pool.length} relic${pool.length === 1 ? "" : "s"} of the dead in the pool · ${vault.length} in the vault`;
+  $("hallPool").textContent = `${pool.length} relic${pool.length === 1 ? "" : "s"} of the dead in the pool · ${vault.length} in the vault · ${stock} potion${stock === 1 ? "" : "s"} in the strongbox, ${Math.min(C.POTION.pouch, stock)} come with you`;
   $("hall").hidden = false;
 }
 
@@ -289,17 +297,19 @@ function render(): void {
   g.drawImage(mapCv, -camx, -camy);
   const lights: any[] = [], fl = RM ? 0 : 1;
   for (const T of torches) { const x = T.x - camx, y = T.y - camy; if (x < -90 || y < -90 || x > vw + 90 || y > vh + 90) continue; g.drawImage(S.torch[((t + T.ph) >> 3) % 3], x - 3, y - 6); lights.push([x, y, 64 + fl * (Math.sin((t + T.ph * 7) * .21) * 2.5 + (((t + T.ph) >> 2) % 2) * 2), "#e8822e", 1]); }
-  // the door and its plate
-  const shut = r.door.phase === "shut" || r.door.phase === "counting" || r.door.phase === "sealed";
-  for (const [tx, ty] of r.world.door.cells) {
-    const x = tx * 16 - camx, y = ty * 16 - camy;
-    if (shut) { g.fillStyle = PAL.k; g.fillRect(x + 1, y + 1, 14, 14); g.fillStyle = r.door.phase === "sealed" ? PAL.R : PAL.i; for (let i = 0; i < 4; i++) g.fillRect(x + 2 + i * 4, y + 1, 1, 14); g.fillRect(x + 1, y + 1, 14, 1); g.fillRect(x + 1, y + 7, 14, 1); g.fillRect(x + 1, y + 14, 14, 1); }
-    else { g.fillStyle = "rgba(95,209,181,.25)"; g.fillRect(x + 2, y + 2, 12, 12); }
+  // the plate and the portcullis
+  const D = r.world.door, dphase = r.door.phase, plateT = r.cfg.plateTicks ?? C.DOOR.plateTicks;
+  if (dphase === "shut") {
+    const x0 = P(D.plate.x0) - camx, y0 = P(D.plate.y0) - camy, pw = P(D.plate.x1 - D.plate.x0), ph = P(D.plate.y1 - D.plate.y0), f = r.door.t / plateT;
+    g.fillStyle = "rgba(95,209,181,.10)"; g.fillRect(x0, y0, pw, ph);
+    g.fillStyle = PAL.d; g.fillRect(x0, y0, pw, 1); g.fillRect(x0, y0 + ph - 1, pw, 1); g.fillRect(x0, y0, 1, ph); g.fillRect(x0 + pw - 1, y0, 1, ph);
+    g.fillStyle = PAL.T; g.fillRect(x0, y0 + ph - 2, Math.round(pw * f), 2);   // the clock
+    for (let i = 0; i < 6; i++) { g.fillStyle = (i + (t >> 4)) % 2 ? PAL.t : PAL.T; g.fillRect(x0 + 3 + (i % 3) * 12, y0 + 6 + ((i / 3) | 0) * 34, 2, 2); }
+    lights.push([x0 + pw / 2, y0 + ph / 2, 34 + f * 10, "#5fd1b5", 1]);
   }
-  if (r.door.phase === "shut" || r.door.phase === "counting") {
-    const [plx, ply] = tileCentre(r.world.door.plate[0], r.world.door.plate[1]); const x = P(plx) - camx, y = P(ply) - camy, pu = RM ? .5 : .5 + .5 * Math.sin(t * .09);
-    for (let i = 0; i < 24; i++) { const a = i * .2618 + t * .01; g.fillStyle = i % 2 ? PAL.T : PAL.t; g.fillRect(Math.round(x + Math.cos(a) * (22 + pu * 2)), Math.round(y + Math.sin(a) * (13 + pu)), 1, 1); }
-    lights.push([x, y, 40, "#5fd1b5", 1]);
+  for (let ty = D.y0; ty <= D.y1; ty++) {
+    const x = D.x * 16 - camx, y = ty * 16 - camy;
+    if (dphase === "open") { g.fillStyle = "rgba(95,209,181,.18)"; g.fillRect(x + 2, y, 12, 16); } else g.drawImage(S.portcullis, x, y);
   }
   const dl: [number, number, any][] = [];
   for (const d of r.delvers) if (d.status === "dead") dl.push([P(d.y), 0, d]);
@@ -357,15 +367,15 @@ function render(): void {
   if (mine.status === "in" && mine.hp < mine.maxhp - 10) { const x = Math.round(P(mine.x)) - camx, y = Math.round(P(mine.y)) - camy; bar(g, x - 7, y + 7, 14, mine.hp / mine.maxhp, mine.hp < mine.maxhp * .3 ? PAL.e : PAL.H); }
   for (const d of r.delvers) if (d.status === "dead") { const x = Math.round(P(d.x)) - camx, y = Math.round(P(d.y)) - camy; textC(g, d.name, x, y - 17, PAL["5"]); }
   for (const d of r.delvers) if (d.status === "in" && d.recall > 0) { const x = Math.round(P(d.x)) - camx, y = Math.round(P(d.y)) - camy, f = d.recall / C.RECALL.ticks; textC(g, "Recalling", x, y - 32, PAL.T); bar(g, x - 10, y - 25, 20, f, PAL.T); }
-  for (const d of r.delvers) if (d.status === "in" && d.ready) { const x = Math.round(P(d.x)) - camx, y = Math.round(P(d.y)) - camy; textC(g, "Ready", x, y - 28, PAL.T); }
-  if (r.door.phase === "counting") textC(g, `Door in ${Math.ceil(r.door.timer / 60)}`, vw / 2, 6, PAL.T);
-  if (r.door.phase === "open") textC(g, `Door open ${Math.ceil(r.door.timer / 60)}`, vw / 2, 6, PAL.G);
+  for (const d of r.delvers) if (d.status === "in" && d.drink > 0) { const x = Math.round(P(d.x)) - camx, y = Math.round(P(d.y)) - camy; g.fillStyle = PAL.e; g.fillRect(x - 1, y - 19, 3, 1); g.fillRect(x, y - 20, 1, 3); }
+  if (dphase === "shut" && r.door.n > 0) textC(g, `Plate: ${r.door.n} on it, ${Math.ceil((plateT - r.door.t) / 60)}`, vw / 2, 6, PAL.T);
+  if (dphase === "open") textC(g, `The door is open ${Math.ceil(r.door.t / 60)}`, vw / 2, 6, PAL.G);
   if (r.portal && mine.status === "in") textC(g, "Extract", Math.round(P(r.boss.hx)) - camx, Math.round(P(r.boss.hy)) - camy - 40, PAL.T);
   for (const tx of fx.texts) { g.globalAlpha = Math.min(1, tx.life / 12); const s = String(tx.s); text(g, s, Math.round(tx.x) - camx - (s.length > 4 ? textW(s) / 2 : 0), Math.round(tx.y) - camy, tx.col); }
   g.globalAlpha = 1;
   const B = r.boss;
   if (B.awake && !B.dead) { const w = Math.min(170, vw - 40), x = (vw - w) >> 1; textC(g, "The Turnkey", vw / 2, 14, PAL.b); g.fillStyle = PAL.k; g.fillRect(x - 2, 22, w + 4, 7); g.fillStyle = PAL["4"]; g.fillRect(x - 1, 23, w + 2, 5); g.fillStyle = PAL["1"]; g.fillRect(x, 24, w, 3); g.fillStyle = PAL.e; g.fillRect(x, 24, Math.round(w * B.hp / B.maxhp), 3); g.fillStyle = PAL.R; g.fillRect(x, 26, Math.round(w * B.hp / B.maxhp), 1); g.fillStyle = PAL.k; g.fillRect(x + Math.round(w / 3), 24, 1, 3); g.fillRect(x + Math.round(w * 2 / 3), 24, 1, 3); }
-  if (mine.status === "in" && !mine.locked && r.door.phase === "shut" && inPlate(mine)) textC(g, "Hold E to ready the door", vw / 2, vh - 14, PAL.T);
+  if (mine.status === "in" && dphase === "shut" && nearPlate(mine)) textC(g, onPlate(r.world, mine.x, mine.y) ? "Whoever is on the plate goes through" : "Stand on the plate", vw / 2, vh - 28, PAL.T);
   if (fast) text(g, mode === "replay" ? "Replay x10" : "Out. Watching x10", 4, vh - 9, PAL["6"]);
   else if (autopilot) text(g, "Autopilot: a bot has your seat. P to take it back", 4, vh - 9, PAL["6"]);
   if (autoFire && mode === "live") text(g, "Auto-fire", 4, vh - 18, PAL["6"]);
@@ -373,7 +383,7 @@ function render(): void {
   if (fx.flash > 0 && !RM) { g.fillStyle = "rgba(255,241,168," + (fx.flash / 20) + ")"; g.fillRect(0, 0, vw, vh); }
   ctx.imageSmoothingEnabled = false; ctx.drawImage(buf, 0, 0, vw * zoom, vh * zoom);
 }
-function inPlate(d: Delver): boolean { const [plx, ply] = tileCentre(run!.world.door.plate[0], run!.world.door.plate[1]); const rr = 40 * ONE; return (d.x - plx) ** 2 + (d.y - ply) ** 2 <= rr * rr; }
+function nearPlate(d: Delver): boolean { const [cx, cy] = run!.world.door.plateCentre, rr = 96 * ONE; return (d.x - cx) ** 2 + (d.y - cy) ** 2 <= rr * rr; }
 
 /* ---------- the wager slip ---------- */
 function rebuildHud(): void {
@@ -388,9 +398,10 @@ function rebuildHud(): void {
     li.append(ic, body); wl.append(li);
   });
   $("skillNote").textContent = m && m.skill >= 0 ? `${C.SKILL_NAMES[m.skill as C.SkillId]}: ${SKILL_NOTES[m.skill]}. Locked in for this delve.` : "One skill per delve, chosen in the hall.";
-  const rb = $("recallBtn"), shut = !!(m && (m.locked || m.status !== "in")); rb.textContent = m && m.locked ? "No recall: the door is sealed" : "Hold R to recall"; rb.classList.toggle("shut", shut);
+  const rb = $("recallBtn"), shut = !!(m && (m.through || m.status !== "in")); rb.textContent = m && m.through ? "No recall: you went through the door" : "Hold R to recall"; rb.classList.toggle("shut", shut);
   const bag = $("bag"); bag.textContent = "";
   for (let i = 0; i < 8; i++) { const c = el("div"); const it = m?.carried[i]; if (it) { c.append(iconEl(S.icon[it.id], 2)); c.title = C.ITEMS[it.id].name; } bag.append(c); }
+  $("potNum").textContent = m && r ? `Potions · ${m.potions} in the pouch${m.status === "in" ? " · Q to drink" : ""}` : `Potions · ${stock} in the strongbox`;
   const lg = $("log"); lg.textContent = ""; for (const s of fx.log) lg.append(el("li", "", s));
   $("poolNum").textContent = `${pool.length} relic${pool.length === 1 ? "" : "s"} of the dead`;
   const pt = $("partyList"); pt.textContent = "";
@@ -424,7 +435,7 @@ window.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   keys[k] = true;
   if (!e.repeat) {
-    if (k === "f") autoFire = !autoFire; else if (k === " ") skillHit = true;
+    if (k === "f") autoFire = !autoFire; else if (k === " ") skillHit = true; else if (k === "q") drinkHit = true;
     else if (k === "p" && mode === "live" && squad) { autopilot = !autopilot; squad.human(0, !autopilot); log(autopilot ? "A bot takes your seat; your inputs are its inputs now." : "You take your seat back."); }
     else if (mode === "hall" && (k === "1" || k === "2" || k === "3")) { skillSel = (+k - 1) as C.SkillId; showHall(); }
   }
@@ -441,6 +452,7 @@ const recallBtn = $("recallBtn");
 recallBtn.addEventListener("pointerdown", (e) => { keys.r = true; started(); try { recallBtn.setPointerCapture(e.pointerId); } catch (_) { /* nothing */ } });
 for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) recallBtn.addEventListener(n, () => { keys.r = false; });
 $("delveBtn").addEventListener("click", () => startRun());
+$("mintBtn").addEventListener("click", () => { stock++; showHall(); rebuildHud(); });
 $("saveBtn").addEventListener("click", () => {
   if (!rec || !run) { $("verdict").textContent = "Nothing recorded yet: play a run first."; return; }
   if (run.phase !== "ended") { $("verdict").textContent = "The run is not over; its log is saved when it ends."; return; }
@@ -449,7 +461,7 @@ $("saveBtn").addEventListener("click", () => {
 });
 ($("loadFile") as HTMLInputElement).addEventListener("change", (e) => {
   const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return;
-  f.text().then((txt) => { try { const L = JSON.parse(txt) as InputLog; if (L.v !== 1 || !L.cfg || !L.frames) throw new Error("not a log"); startReplay(L); } catch (err) { $("verdict").textContent = "Could not read that file as a replay: " + (err as Error).message; $("verdict").className = "bad"; } });
+  f.text().then((txt) => { try { const L = JSON.parse(txt) as InputLog; if (!L.cfg || !L.frames) throw new Error("not a log"); if (L.v !== LOG_VERSION) throw new Error(`it was recorded under rule set ${String(L.v)}; this page plays ${LOG_VERSION}`); startReplay(L); } catch (err) { $("verdict").textContent = "Could not read that file as a replay: " + (err as Error).message; $("verdict").className = "bad"; } });
 });
 function resize(): void {
   const r = stage.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 3);

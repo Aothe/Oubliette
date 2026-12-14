@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Screenshots of the loop prototype in headless Chromium: the hall, a fight, the boss, an end
+// Screenshots of the loop prototype in headless Chromium: the hall, a fight, the plate, the boss, an end
 // state, and a replay verdict — plus the in-browser replay check, which fails the script if the
 // page's own replay of the run it just played does not reach the same hash.
 //
@@ -44,9 +44,19 @@ const out = path.join(__dirname, 'out');
   await shot(stage, '02-combat.png');
   await page.keyboard.up('d');
   await page.keyboard.press('f');
+  await page.keyboard.press('q');                        // a drink, logged like any other input
+  await page.evaluate(() => window.__loop.step(30));
+  const pouch = await page.evaluate(() => window.__loop.run.delvers[0].potions);
+  if (pouch !== 1) { console.error('the drink did not land: pouch ' + pouch + ', expected 1 of the 2 brought'); process.exit(1); }
 
-  // hand the seat to a bot and let the shard take the run to its end at speed, then the settlement
-  await page.evaluate(() => { window.__loop.autopilot(true); window.__loop.fast(true); });
+  // the bots lead the shard to the plate; a frame of it charging, and of the Turnkey awake behind the sealed door
+  await page.evaluate(() => { window.__loop.autopilot(true); });
+  const until = (cond, max) => page.evaluate(([c, m]) => { const L = window.__loop, f = new Function('r', 'return ' + c); let n = 0; while (L.run.phase === 'play' && !f(L.run) && n < m) { L.step(1); n++; } return f(L.run); }, [cond, max]);
+  if (await until('r.door.phase === "shut" && r.door.t > 60', 30000)) { await page.waitForTimeout(200); await shot(stage, '02b-plate.png'); }
+  if (await until('r.boss.awake && r.boss.hp < r.boss.maxhp * 0.9', 30000)) { await page.waitForTimeout(200); await shot(stage, '02c-turnkey.png'); }
+
+  // the bot keeps the seat and the shard takes the run to its end at speed, then the settlement
+  await page.evaluate(() => { window.__loop.fast(true); });
   await page.waitForFunction(() => window.__loop.run && window.__loop.run.phase === 'ended', null, { timeout: 120000 });
   await page.waitForTimeout(300);
   await shot(stage, '03-end.png');
