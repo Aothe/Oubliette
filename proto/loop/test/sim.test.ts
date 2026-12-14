@@ -128,6 +128,19 @@ test("resume: a run killed at tick 600 and restored from its snapshot ends on th
   assert.equal(stateHash(s), stateHash(restore(snapshot(s))));
 });
 
+test("resume: a snapshot taken with the door open, and one in the middle of the Turnkey's fight, both end on the same hash", () => {
+  const first = playRun(SCENARIOS.party4, 7, []);
+  assert.ok(first.stats.plateAt > 0 && first.stats.wakeAt > first.stats.plateAt && first.stats.bossTicks > 400, `plate ${first.stats.plateAt}, wake ${first.stats.wakeAt}, fight ${first.stats.bossTicks}`);
+  for (const at of [first.stats.plateAt + 5, first.stats.wakeAt + 300]) {
+    const r = playRun(SCENARIOS.party4, 7, [], at);
+    assert.equal(r.log.end!.hash, first.log.end!.hash, "the same run");
+    const s = restore(r.snap!);
+    assert.equal(s.tick, at);
+    if (at === first.stats.plateAt + 5) assert.equal(s.door.phase, "open"); else assert.ok(s.boss.awake && s.boss.hp < s.boss.maxhp && s.bullets.length > 0);
+    assert.ok(resumeCheck(r.log, r.snap!, at), `resumed from tick ${at}`);
+  }
+});
+
 test("integers: garbage inputs never put a non-integer into the state or a delver off the map", () => {
   const cfg = party(9, 3);
   const s = createRun(cfg);
