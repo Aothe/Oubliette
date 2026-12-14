@@ -228,13 +228,13 @@ function finish(): void {
     btn = "Mint a fresh set and delve again";
   } else if (r.status === "extracted") {
     title = "Extracted"; sub = "You walked out. Everything you carried is yours."; cls = "out";
-    note = r.qualified ? `Above the bar with ${Math.round(r.contribution / 10)} contribution: ${r.awarded.length} of ${result.prizes} prizes rolled your way, weighted by the ${r.wagered} token you wagered.${r.potions.kept ? ` The ${r.potions.kept} in your pouch come home.` : ""}` : `Under the bar (${Math.round(result.bar / 10)} needed, you had ${Math.round(r.contribution / 10)}): no share of the ${result.prizes} prizes.`;
+    note = r.qualified ? `Above the bar with ${Math.round(r.contribution / 10)} contribution: ${r.awarded.length} of ${result.prizes} prizes rolled your way, weighted by the ${r.wagered} token you wagered.${r.potions.kept ? ` The ${r.potions.kept} in your pouch come${r.potions.kept === 1 ? "s" : ""} home.` : ""}` : `Under the bar (${Math.round(result.bar / 10)} needed, you had ${Math.round(r.contribution / 10)}): no share of the ${result.prizes} prizes.`;
     btn = "Wager the best and delve again";
   } else if (r.status === "halted") {
     title = "Halted"; sub = "Ten minutes, and the run stopped where it stood."; cls = "out"; note = "You leave with your wager, worn, and nothing you carried."; btn = "Delve again";
   } else {
     title = m.sealedOut ? "Shut out" : "Recalled"; sub = m.sealedOut ? "The plate fired and you were not on it." : "You got out alive. What you carried stays in the dark."; cls = "out";
-    note = `Only the seal lets you walk out with loot. Recall saves what you wagered and nothing else${r.potions.kept ? `; the ${r.potions.kept} potion${r.potions.kept === 1 ? "" : "s"} you brought come back with you` : ""}${r.potions.left ? `; the ${r.potions.left} you found stay` : ""}.`; btn = "Delve again with the same wager";
+    note = `Only the seal lets you walk out with loot. Recall saves what you wagered and nothing else${r.potions.kept ? `; the ${r.potions.kept} potion${r.potions.kept === 1 ? " you brought comes" : "s you brought come"} back with you` : ""}${r.potions.left ? `; the ${r.potions.left} you found stay${r.potions.left === 1 ? "s" : ""}` : ""}.`; btn = "Delve again with the same wager";
   }
   showOverlay(cls, title, sub, rows, note, btn, () => {
     // the result lists only the slots that held something; put each piece back in its slot
