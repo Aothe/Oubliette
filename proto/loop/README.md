@@ -54,9 +54,9 @@ Node 22.6 or later runs the TypeScript directly (`--experimental-strip-types`; a
   138,000 ticks, 0 failures; headless Chromium replays the run it played, and Node replays
   Chromium's log, to the same hash. No engine but V8 has run a log yet — save a run in one
   browser and load it in another; the verdict line says whether they agree.
-- **Cost** on this machine, the simulation alone: 9, 50 and 536 µs a tick in Node for 4, 20 and
-  85 delvers among 23, 78 and 302 enemies; 0.6 ms a tick at 85 in headless Chromium, under 4 %
-  of a 60 Hz frame. One 20-delver run of 64 s logged 36,809 input frames: 4.7 MB as JSON, 231 KB
+- **Cost** on this machine, the simulation alone: about 9, 50 and 530 µs a tick in Node for 4,
+  20 and 85 delvers among 23, 78 and 302 enemies; 0.6–0.7 ms a tick at 85 in headless Chromium,
+  about 4 % of a 60 Hz frame. One 20-delver run of 64 s logged 36,809 input frames: 4.7 MB as JSON, 231 KB
   under brotli. That is about eight times the 27 KB `docs/chain.md` §2 counts on, which assumes
   100 ms batches and a compact encoding; neither is written here.
 
@@ -146,9 +146,10 @@ ticks and rest their feet a tenth of the time), at the slice's own numbers:
 
 The threat is the same, by the table above it; the parties are not. The allies take what the
 slice's take, but two of the three survive it far more often here, the Turnkey falls sooner, and
-the kitted delver spends less time alone in front of him. Which difference between the two sets
-of bots does that has not been run down; the allies' bolts here fly at the class's 188 px/s where
-the slice's fly at 160.
+the kitted delver spends less time alone in front of him. Two differences are known: here every
+delver is a player, so the allies pick up dropped potions, 0.4 to 0.7 a run each, which the
+slice's allies cannot; and their bolts fly at the class's 188 px/s where the slice's fly at 160.
+Whether those two account for all of it has not been run down.
 
 ## The bench
 
