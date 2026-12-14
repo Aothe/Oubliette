@@ -72,12 +72,17 @@ not play-to-earn: permadeath is the sink the genre never had.
   scripted delvers with a reaction time (`src/bots.ts`), a bench of the red team's scenarios
   (`src/bench.ts`, `src/headless.ts`), a browser client that draws from `art/` and can save and
   replay any run (`index.html`, `src/client.ts`), and `tools/parity.ts`, which loads the slice
-  and checks the port against it: dungeons tile for tile, the Turnkey hit for hit. **When the
-  slice's rules or numbers change, port them and run `npm run parity`.** Beyond the slice, from
-  `docs/red-team.md`: the halt rule, and settlement as the §3.5 lottery with the dead paying a
-  later run and a fresh-drop budget. The village and the Gatehouse are not in it: a hub does not
-  run on this tick. The bench's danger dial (×3) is where its bots land in the economy's band,
-  not a game number; at the slice's own numbers they do not die. Nobody has played it.
+  and checks the port against it: dungeons tile for tile, a delver's feet in all eight
+  directions, the Turnkey hit for hit. **When the slice's rules or numbers change, port them and
+  run `npm run parity`**; when the kernel or the tick changes, `npm run engines` too, which
+  replays Node's logs under Bun's JavaScriptCore. A replay matches only on every claim its log
+  makes (`Replayer` in `src/log.ts`, shared by the client and the command line); a change to the
+  rules bumps `LOG_VERSION`. Beyond the slice, from `docs/red-team.md`: the halt rule, and
+  settlement as the §3.5 lottery with the dead paying a later run and a fresh-drop budget. The
+  village and the Gatehouse are not in it: a hub does not run on this tick. The bench's danger
+  dial (×3) is where its bots land in the economy's band, not a game number; at the slice's own
+  numbers they do not die. The bench prints one standard error beside each death rate: cite 240
+  runs, and treat a gap under about three errors as nothing. Nobody has played it.
   `npm run build` bundles the client into `dist/` (gitignored); `out/` holds bench output and
   screenshots (gitignored).
 - `sim/` is the economy: agent-based, seeded, fast. `sim/out/` is gitignored.
@@ -124,10 +129,11 @@ not play-to-earn: permadeath is the sink the genre never had.
   death, and wear per stage restores repair burn and nothing else.
   The slice has the sealed boss door, the Gatehouse, potions, two tuning passes and the village
   (SPEC §5, played by the operator 2026-10-22/23). `proto/loop/` (2026-12-14) is that slice's loop
-  on a deterministic fixed-point tick with a replayable log: 1,063 of 1,063 bench runs replay, the
-  Turnkey matches the slice hit for hit, and its bot bench finds that a kitted bot party does not
-  die at the slice's numbers, that the Turnkey measured to twenty lasts 13 s, and that one
-  impatient delver at the plate can send nineteen home (SPEC §5). Nothing else built. Next, in the
+  on a deterministic fixed-point tick with a replayable log: 2,863 of 2,863 bench runs replay,
+  JavaScriptCore agrees with V8 tick for tick, the Turnkey matches the slice hit for hit, and its
+  bot bench finds that a kitted bot party does not die at the slice's numbers, that the Turnkey
+  measured to twenty lasts 13 s, and that the plate's rule lets one delver's three seconds send
+  the rest home, though no bench run of 300 did it (SPEC §5). Nothing else built. Next, in the
   order of `docs/release.md` §4: the thirty-run play test on the slice; the twelve rules on paper
   and counsel; the engine choice; the key's price simulated; then contracts, the server from
   `proto/loop/`, and the client port. Also open: what measures the Turnkey and the rooms to a
@@ -154,8 +160,9 @@ cd probe/chain/gas && npm ci && node gas.mjs               # per-action gas, loc
 .venv/bin/python sim/run_length.py                     # E1/E4 (docs/dungeons.md): run length x per-run danger x wear on v1, pre-registered; 80 runs x 10,000 days, ~4 min on 3 workers; tail -f sim/out/run_length.log; --repro, --report
 node probe/chain/pons.mjs > probe/chain/out/pons.txt       # Pons v2 token: transfers, burn, payout redirect, all simulated read-only on three launched tokens, ~1 min
 cd proto/loop && npm ci && npm run check && npm test && npm run fuzz   # the loop prototype: typecheck, the slice's numbers and determinism, garbage-input fuzz; Node >= 22.6
-npm run parity                                         # the port against the slice in headless Chromium: 48 dungeons, the Turnkey hit for hit, ~1 min; needs playwright
-npm run bench -- --runs 60                             # the red team's scenarios on scripted delvers at danger x3, ~3 min; out/bench-*.json; --danger 100 for the slice's numbers; `scan` sweeps the dial
+npm run parity                                         # the port against the slice in headless Chromium: 48 dungeons, feet in eight directions, the Turnkey hit for hit, under a minute; needs playwright
+npm run engines                                        # ten of Node's logs replayed under Bun's JavaScriptCore and compared tick for tick; needs bun (BUN=/path), exits 2 without it
+npm run bench -- --runs 240                            # the red team's scenarios on scripted delvers at danger x3, ~11 min (--runs 60 for a look, ~3 min); out/bench-*.json; --danger 100 for the slice's numbers; `scan` sweeps the dial
 npm run build && open index.html                       # bundle the client (dist/, gitignored) and play; save a run, load it in another browser, read the verdict
 node shots.cjs                                         # screenshots into out/ and the in-browser replay check (needs playwright)
 ```

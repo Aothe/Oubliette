@@ -15,9 +15,10 @@ cd proto/loop && npm ci          # TypeScript, esbuild and Node types; no runtim
 npm run check                    # tsc --noEmit
 npm test                         # node --test: the slice's numbers, determinism, replay, resume, settlement
 npm run fuzz                     # garbage inputs and odd configurations must never throw or store a float
-npm run parity                   # the port against the slice: dungeons, the Turnkey hit for hit (needs playwright)
-npm run bench -- --runs 60       # the red team's scenarios at the band setting, ~3 min; out/bench-*.json
-npm run bench -- --runs 60 --danger 100 --scenario party4,shard20     # the slice's own numbers
+npm run parity                   # the port against the slice: dungeons, feet, the Turnkey hit for hit (needs playwright)
+npm run engines                  # Node's logs replayed under Bun's JavaScriptCore, compared tick for tick (needs bun)
+npm run bench -- --runs 240      # the red team's scenarios at the band setting, ~11 min; out/bench-*.json; --runs 60 for a look, ~3 min
+npm run bench -- --runs 60 --danger 100 --scenario party4,shard20,impatient,runner   # the slice's own numbers
 npm run bench -- --runs 80 --scenario proxy                           # the slice's own party, like for like
 node --experimental-strip-types src/headless.ts scan --runs 20 --dangers 100,150,200,250,300,350,400
 node --experimental-strip-types src/headless.ts play --scenario party4 --seed 3 --out out/run.json
@@ -44,21 +45,35 @@ Node 22.6 or later runs the TypeScript directly (`--experimental-strip-types`; a
 - **The input log is the run.** Every delver's input is recorded when it changes, bots' included,
   in its canonical form, with a state hash every 600 ticks and at the end; a replay needs no bot
   code and names the first checkpoint that disagrees. A log carries the version of the rules it
-  was recorded under and is refused under any other. `snapshot`/`restore` carry everything but
-  the derived world.
+  was recorded under and is refused under any other.
+- **A replay matches only on everything the log claims.** Every checkpoint; and at the end the
+  tick, the reason and the hash, with the run ended there — a log cut short and stamped with the
+  hash of the tick it was cut at is still playing, and does not match. A log that carries no hash
+  matches nothing. One that is not in a recorder's form — frames by tick then by delver,
+  checkpoints ascending, nothing past the end — is refused before a tick is played. The client
+  and the command line judge a log with the same code (`Replayer` in `src/log.ts`).
 - **The config is part of the state.** A run keeps a frozen copy of its config, refuses one with
-  a non-integer anywhere, an item in the wrong slot or nothing fettered, and hashes the seed and
-  every dial with the rest, so two states with one hash step the same way under the same inputs.
-- **Checked:** all 1,063 bench runs behind this page replay to their hash; a run killed at tick
+  a non-integer anywhere, a hole in an array, a dial out of bounds, an item in the wrong slot or
+  nothing fettered, and hashes the seed, every dial and every delver's name with the rest, so
+  two states with one hash step the same way under the same inputs. Settlement checks what it is
+  given the same way: a fresh-drop budget that is not a whole number is refused, not read as no
+  budget. `snapshot`/`restore` carry everything but the derived world; a snapshot is the server's
+  own file, so `restore` checks its config and no more, and it carries no rules version.
+- **Checked:** all 2,863 bench runs behind this page replay to their hash; a run killed at tick
   1,800 and resumed from its snapshot ends on the same hash in every scenario; 50 fuzz runs,
-  138,000 ticks, 0 failures; headless Chromium replays the run it played, and Node replays
-  Chromium's log, to the same hash. No engine but V8 has run a log yet — save a run in one
-  browser and load it in another; the verdict line says whether they agree.
-- **Cost** on this machine, the simulation alone: about 9, 50 and 530 µs a tick in Node for 4,
-  20 and 85 delvers among 23, 78 and 302 enemies; 0.6–0.7 ms a tick at 85 in headless Chromium,
-  about 4 % of a 60 Hz frame. One 20-delver run of 64 s logged 36,809 input frames: 4.7 MB as JSON, 231 KB
-  under brotli. That is about eight times the 27 KB `docs/chain.md` §2 counts on, which assumes
-  100 ms batches and a compact encoding; neither is written here.
+  129,000 ticks, 0 failures; headless Chromium replays the run it played to the same hash, calls
+  the same log cut short diverged and a log with no hash in it nothing to check, and Node replays
+  Chromium's log to the same hash. **A second engine agrees:** ten
+  of Node's logs, 34,795 ticks of 1 to 20 delvers with garbage inputs mixed in, replay under
+  Bun's JavaScriptCore to the same hash on every tick, with the same events, snapshots and
+  settlements (`npm run engines`). SpiderMonkey has not run a log, and JavaScriptCore has not
+  run one inside a browser — save a run here and load it in Firefox or Safari; the verdict line
+  says whether they agree.
+- **Cost** on this machine, the simulation alone: about 10, 50 and 550 µs a tick in Node for 4,
+  20 and 85 delvers among 23, 75 and 299 enemies; 0.6–0.7 ms a tick at 85 in headless Chromium,
+  about 4 % of a 60 Hz frame. One 20-delver run of 70 s logged 35,499 input frames: 4.5 MB as
+  JSON, 214 KB under brotli. That is about eight times the 27 KB `docs/chain.md` §2 counts on,
+  which assumes 100 ms batches and a compact encoding; neither is written here.
 
 ## The rules, and where each comes from
 
@@ -110,24 +125,36 @@ Node 22.6 or later runs the TypeScript directly (`--experimental-strip-types`; a
 - Wear is a fixed 8 points a run (red team D2); the slice rolls 6 to 12.
 - Potions weigh nothing in a roll, are no part of the value wagered or destroyed, and are not
   pooled: found potions left behind on a recall are gone.
-- The bench measures the rooms to the head-count by the Turnkey's own rule, 0.4 + 0.15 n of the
-  slice's bodies, so four delvers meet the slice's rooms exactly. The slice has no rule for it.
+- The bench measures the rooms to the head-count by the Turnkey's own rule, 0.4 + 0.15 n of each
+  of the slice's packs, rounded down, so four delvers meet the slice's rooms exactly, twenty meet
+  75 bodies and eighty-five 299. The slice has no rule for it.
 
 ## Checked against the slice
 
-`npm run parity` loads the slice in headless Chromium with three hooks added to a copy of it —
-step a tick, walk, log each hit — and compares it with the port:
+`npm run parity` loads the slice in headless Chromium with four hooks added to a copy of it —
+step a tick, walk, slip, log each hit — and compares it with the port:
 
 | What | Slice | Port |
 |---|---|---|
 | 48 dungeons: rooms, all 7,680 tiles, door, plate | — | 48 identical |
+| A delver walking for 20 ticks and slipping for 4, in each of the eight directions the keys give | 24.0 px and 22.0 px, whichever way | the same to 0.02 px |
 | A delver with 80 health standing 70 px from the Turnkey, 16 seeds | dies at tick 549 after eight hits | the same hits in the same order, each within one tick, on all 16 |
 | The same delver standing in room one among the Forgotten | 152 ticks to death, 16 runs | 156, 128 runs |
 | The same delver walking right and left, a second each way | 289 ticks, 16 runs | 289, 128 runs |
 
-The first version of this port kept the Turnkey's spiral angle in 1/1024 of a turn, which rounds
-0.23 rad 1.3 % short; the arms fell a bolt's width behind the slice's within one turn and the
-test above failed on every seed. The angle is now kept 64 times finer.
+The port has had two faults against the slice, and this test now holds both:
+
+- **The spiral.** The first version kept the Turnkey's spiral angle in 1/1024 of a turn, which
+  rounds 0.23 rad 1.3 % short; the arms fell a bolt's width behind the slice's within one turn
+  and the Turnkey row failed on every seed. The angle is now kept 64 times finer.
+- **The diagonal.** A delver's step was sized by an integer root, and the root of (1, 1) is 1:
+  on a diagonal it walked, and slipped, 41 % further than the slice's. The test walked only
+  right and left, so it passed; an independent review of the port found it. `toward` now
+  stretches a short vector before it measures it, the feet row walks all eight directions and
+  fails on the old code by 7 px, and every bench number on this page was measured again
+  afterwards. The same rounding broke Sunder when it was given no aim — facing right it fired
+  one bolt ahead and two straight up. With an aim, as the bots and the mouse always give one,
+  it was right.
 
 The slice has its own death-rate proxy (`node proto/visual/proxy.cjs`): an autopilot with a
 tier-1 kit and three potions, and three ally bots with 80 health and 8 damage. The `proxy`
@@ -135,21 +162,20 @@ scenario is the same party as near as a legal wager allows, with the allies held
 by their bots (they step away from a bolt at 55, 75 and 95 % of full weight, fire every 18–26
 ticks and rest their feet a tenth of the time), at the slice's own numbers:
 
-| | Slice, 80 runs (detail from 40) | Port, 80 runs |
+| | Slice: `node proto/visual/proxy.cjs --runs 80` | Port: `npm run bench -- --runs 80 --scenario proxy` |
 |---|---|---|
-| The kitted delver dies | 21 % of runs | 0 % |
-| Allies dying, per run of three | 1.65 | 0.81 |
-| Damage taken a run: kitted delver | 147 | 87 |
-| Damage taken a run: the three allies | 130 / 118 / 86 | 149 / 107 / 79 |
-| The Turnkey lasts, when broken | 57 s | 41 s |
-| A run | 129 s median | 98 s mean |
+| The kitted delver dies | 17 runs of 80, 21 % | 5 of 80, 6 % |
+| Allies dead at the end, of three | 1.8 | 1.14 |
+| The Turnkey broken | 63 of 80 | 75 of 80 |
+| A run | 129 s, the median of those finished | 103 s, the mean |
 
-The threat is the same, by the table above it; the parties are not. The allies take what the
-slice's take, but two of the three survive it far more often here, the Turnkey falls sooner, and
-the kitted delver spends less time alone in front of him. Two differences are known: here every
-delver is a player, so the allies pick up dropped potions, 0.4 to 0.7 a run each, which the
-slice's allies cannot; and their bolts fly at the class's 188 px/s where the slice's fly at 160.
-Whether those two account for all of it has not been run down.
+The threat is the same, by the table above it; the parties are not, and the port's is still the
+safer one. With the diagonal fault in place its kitted delver never died; with it fixed, 6 %
+against the slice's 21 %. What is known to differ: here every delver is a player, so the allies
+pick up dropped potions, which the slice's allies cannot, and their bolts fly at the class's
+188 px/s where the slice's fly at 160; a run here goes on after the kitted delver dies, where
+the slice's ends, so only the first row measures quite the same thing in both. Whether those
+account for all of it has not been run down.
 
 ## The bench
 
@@ -166,58 +192,64 @@ potions each. Bots read exact positions, so their death rate is a dial, not a fa
 of four and 0 of 1,200 in the shard of twenty, sixty runs each. The run config's `danger` scales
 every hit a delver takes — SPEC §4's one dial — and a scan (`headless.ts scan`, 20 runs × 20
 delvers each) finds the band the economy needs, 7–14 % of delver-runs ending in a death, at
-about ×3; before the two tuning passes the same bots found it at ×4:
+about ×3:
 
 | danger | ×1 | ×1.5 | ×2 | ×2.5 | ×3 | ×3.5 | ×4 |
 |---|---|---|---|---|---|---|---|
-| delver-runs dying | 0 % | 0 % | 0 % | 2.8 % | 8.0 % | 16.3 % | 26.5 % |
+| delver-runs dying | 0 % | 0 % | 1.3 % | 3.3 % | 8.3 % | 17.5 % | 26.5 % |
 
-So the bench runs at ×3. Sixty seeded runs per scenario, twenty delvers unless noted; a run's
-recycled gear feeds the next run's pool; "budget" is the fresh drop value when the budget is half
-the gear value destroyed in the same run, against the slice's table, 3,405 token when the
-Turnkey breaks.
+So the bench runs at ×3. 240 seeded runs per scenario, twenty delvers unless noted; a run's
+recycled gear feeds the next run's pool; "±" is one standard error across runs, which the
+bench prints beside the death rate and the count shut out, and a difference under about three
+of them is not a finding; "budget" is the fresh drop value when the budget is half the gear
+value destroyed in the same run, against the slice's table, 3,405 token when the Turnkey breaks.
 
 | scenario | Turnkey broken | he lasts | through the door | shut out | deaths / run | delver-runs dying | his share of deaths | gear value destroyed | budget | potions drunk |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `party4` — the slice's four | 95 % | 22.3 s | 3.63 | 0 | 0.98 | 24.6 % | 51 % | 15.5 % | 37 | 4.8 |
-| `shard20` — twenty, seven casual Menders | 100 % | 12.9 s | 18.43 | 0.47 | 1.57 | 7.8 % | 30 % | 4.8 % | 112 | 8.0 |
-| `dry` — the same with empty pouches | 100 % | 12.9 s | 18.23 | 0.33 | 2.08 | 10.4 % | 31 % | 7.0 % | 194 | 1.5 |
-| `pouch5` — the same with five each | 100 % | 12.8 s | 18.42 | 0.50 | 1.30 | 6.5 % | 17 % | 3.9 % | 83 | 8.3 |
-| `nomend` (A1) — Slip and Sunder only | 100 % | 13.3 s | 16.05 | 0.48 | 5.25 | 26.3 % | 34 % | 17.9 % | 714 | 19.6 |
-| `healball` (A1) — six Menders at 85 %, staggered | 100 % | 12.8 s | 17.98 | 0.48 | 1.97 | 9.8 % | 22 % | 6.8 % | 199 | 8.1 |
-| `onepiece` (B1) — half wager a wand and the skill | 100 % | 13.8 s | 17.73 | 0.42 | 2.40 | 12.0 % | 23 % | 7.1 % | 129 | 10.1 |
-| `impatient` (C2) — one steps on the plate on arrival | 100 % | 13.4 s | 18.10 | 0.93 | 1.23 | 6.2 % | 22 % | 4.0 % | 83 | 8.3 |
-| `runner` (C2) — one runs the rooms alone for the plate | 100 % | 13.0 s | 17.12 | 0.45 | 2.87 | 14.3 % | 15 % | 10.0 % | 341 | 9.2 |
-| `cautious` (A2) — recall under 45 % HP | 100 % | 13.0 s | 17.50 | 0.35 | 1.82 | 9.1 % | 22 % | 6.2 % | 166 | 8.0 |
-| `shard85` — the realm cap, 3 runs, for the tick cost | 100 % | 11.1 s | 72.67 | 0.67 | 12.0 | 14.1 % | 3 % | 9.9 % | 1,725 | 28 |
+| `party4` — the slice's four | 92 % | 23.1 s | 3.61 | 0.03 | 1.03 | 25.8 ± 1.9 % | 52 % | 16.4 % | 46 | 4.8 |
+| `shard20` — twenty, seven casual Menders | 100 % | 12.9 s | 18.42 | 0.40 | 1.63 | 8.2 ± 0.4 % | 28 % | 5.6 % | 156 | 9.0 |
+| `dry` — the same with empty pouches | 100 % | 12.9 s | 18.10 | 0.57 | 2.10 | 10.5 ± 0.5 % | 37 % | 6.8 % | 211 | 1.65 |
+| `pouch5` — the same with five each | 100 % | 12.8 s | 18.39 | 0.53 | 1.45 | 7.3 ± 0.4 % | 26 % | 4.9 % | 129 | 9.0 |
+| `nomend` (A1) — Slip and Sunder only | 100 % | 13.4 s | 16.09 | 0.53 | 5.40 | 27.0 ± 0.7 % | 37 % | 18.2 % | 717 | 20.3 |
+| `healball` (A1) — six Menders at 85 %, staggered | 100 % | 12.8 s | 18.52 | 0.52 | 1.50 | 7.5 ± 0.4 % | 36 % | 4.9 % | 133 | 8.6 |
+| `onepiece` (B1) — half wager a wand and the skill | 100 % | 13.9 s | 17.63 | 0.40 | 2.77 | 13.9 ± 0.5 % | 29 % | 8.1 % | 171 | 11.5 |
+| `impatient` (C2) — one steps on the plate on arrival | 100 % | 12.9 s | 18.28 | 0.65 | 1.40 | 7.0 ± 0.4 % | 23 % | 4.6 % | 126 | 8.0 |
+| `runner` (C2) — one runs the rooms alone for the plate | 100 % | 13.0 s | 17.48 | 0.46 | 2.46 | 12.3 ± 0.4 % | 17 % | 8.0 % | 235 | 9.5 |
+| `cautious` (A2) — recall under 45 % HP | 100 % | 13.0 s | 17.34 | 0.45 | 1.38 | 6.9 ± 0.4 % | 27 % | 4.5 % | 107 | 8.5 |
+| `shard85` — the realm cap, 3 runs, for the tick cost | 100 % | 11.2 s | 72.0 | 3.33 | 10.0 | 11.8 % | 3 % | 7.8 % | 1,580 | 30 |
 
 What the bench says, as far as bots can say it:
 
 - **The Turnkey's measure does not reach twenty.** Measured to twenty he lasts 13 seconds;
-  measured to four, 22 at the same dial. At the slice's own numbers it is 13 against 20, and at
+  measured to four, 23 at the same dial. At the slice's own numbers it is 13 against 21, and at
   eighty-five, 11. His health per head falls from 900 at four to 612 at twenty while twenty
-  shoot at once. He does half the killing of a party of four and under a third of a shard's; the
-  rooms do the rest.
-- **Potions lower deaths by a third, and most are not drunk.** Empty pouches 10.4 %, two each
-  7.8 %, five each 6.5 %. A shard that brings forty drinks eight; one that brings a hundred
-  drinks eight. A bot that drinks under 40 % dies of a volley before it gets there.
-- **Mend still does more than anything else:** no Mend 26.3 %, seven casual Menders 7.8 %. Six on
-  staggered timers, 9.8 %, are no better within the noise of sixty runs.
+  shoot at once. He does half the killing of a party of four and a little over a quarter of a
+  shard's; the rooms do the rest.
+- **Two potions each take a fifth off the deaths, and most are not drunk.** Empty pouches
+  10.5 %, two each 8.2 %; five each, 7.3 %, is not a difference this bench can tell from two. A
+  shard that brings forty drinks nine; one that brings a hundred drinks nine. A bot that drinks
+  under 40 % dies of a volley before it gets there.
+- **Mend still does more than anything else:** no Mend 27.0 %, seven casual Menders 8.2 %. Six on
+  staggered timers, 7.5 %, are no better within the error.
 - **The weakest carry the deaths:** in `shard20` the two lowest skills, two fifths of the shard,
-  take 77 % of them (35, 37, 11, 8, 3 across skills 35, 45, 60, 75, 90).
+  take 70 % of them (169, 107, 56, 31, 29 across skills 35, 45, 60, 75, 90).
 - **A value-weighted roll pays a thin wager its share and no more.** With the gate refusing a
   skill-only wager, the cheapest kit is one piece and the skill: half the stake of a full kit.
-  Those wagers are a third of the value at risk and win 31.6 % of the prize value, dying 14.8 %
-  against 9.2 %. A per-head roll would have paid them about half.
-- **The plate, with twenty on it.** A shard whose leader waits for four fifths of it loses 0.47
-  of twenty to the plate; one member who steps on the moment it arrives doubles that to 0.93, and
-  in one run of sixty the plate fired for that one alone and nineteen went home. A member who
-  runs the rooms alone to be first died in all sixty runs, and in all sixty at the slice's own
-  numbers: the rooms guard the plate better than its three seconds do. The rule itself is not in
-  doubt — `test/sim.test.ts` stands one delver on the plate and recalls the rest.
-- **A recall rule changes nothing:** 0.73 recalls a run, deaths 9.1 % against 7.8 %.
-- **The budget rule** pays 3 % of the slice's piñata at this death rate, 112 token a run of
-  3,405; 714 with no healers.
+  Those wagers are a third of the value at risk and win 30.9 % of the prize value, dying 17.8 %
+  against 9.9 %. A per-head roll would have paid them about half.
+- **The plate, with twenty on it.** A shard whose leader waits for four fifths of it loses about
+  half a delver of twenty a run to the plate: 0.40 to 0.57 across the seven scenarios that wait,
+  each ± 0.07 at most. With one member who steps on the moment it arrives it is 0.65 ± 0.09,
+  which this bench cannot tell from the others. In none of that scenario's 300 runs, 240 at
+  this dial and 60 at the slice's, did the plate fire for one delver alone, and a member who ran
+  the rooms alone to be first died in every one of its 300: the rooms guard the plate better
+  than its three seconds do. The rule still allows it — `test/sim.test.ts` stands one delver on
+  the plate and recalls the rest — and bots that keep together say little about people who do
+  not.
+- **A recall rule shows no clear effect:** recalling under 45 % health, 1.21 recalls a run, gives
+  6.9 % against 8.2 %, a little over two standard errors apart and short of a finding.
+- **The budget rule** pays under 5 % of the slice's piñata at this death rate, 156 token a run
+  of 3,405; 717 with no healers.
 
 ## Not in here, and what is next
 
@@ -226,7 +258,8 @@ What the bench says, as far as bots can say it:
 - The village, the Gatehouse desks and chat: a hub has no combat and does not run on this tick
   (SPEC §2 "The hub"). The client has an entry panel in their place.
 - Signed input batches with receipts (red team D6): the log is unsigned, per tick, and JSON.
-- Any engine but V8: the client saves and loads logs so Firefox and Safari can be tried by hand.
+- A browser engine other than Chromium's: JavaScriptCore agrees under Bun, SpiderMonkey is
+  untried, and the client saves and loads logs so Firefox and Safari can be tried by hand.
 - Networking, prediction and interpolation in the renderer, touch controls, sound.
 - The contribution formula is damage plus healing; the red team's B2 wants it attacked on paper.
 - A rule for a shard at the plate. The slice's is one delver's three seconds; whether twenty

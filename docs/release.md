@@ -139,7 +139,7 @@ Sequence, not dates. Each line names what it needs before it can start.
    *Begun as a prototype (`proto/loop/`, SPEC §5, 2026-12-14): the slice of 2026-10-23
    re-implemented in integers and checked against it hit for hit, an input log that replays to a
    hash, a snapshot that resumes, 50 µs a tick for twenty delvers. Still to write: the network
-   layer, signed 100 ms batches with receipts, a compact log (its per-tick JSON is 231 KB a run
+   layer, signed 100 ms batches with receipts, a compact log (its per-tick JSON is 214 KB a run
    under brotli, eight times `docs/chain.md`'s 27 KB), sessions, and the failure rules beyond the
    ten-minute halt. Its bench also found two things this plan did not know: measured to twenty by
    the slice's rule the Turnkey lasts 13 seconds, and the plate fires on one delver's three

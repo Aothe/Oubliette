@@ -216,9 +216,9 @@ them, refunds after an incident, and the operator's own living costs. Widest unc
 — 0.012 % of one core per live run — re-verifies a run by replay in about 12 ms, and writes a
 40 KB input log per run (measured on the loop prototype; the benchmark script was in the wiped
 scratch folder, so the figure cannot be re-run as it stands). *Re-measured 2026-12-14 on the
-committed prototype (`proto/loop/`, SPEC §5): 9 µs a tick for a party of four and 50 µs for a
+committed prototype (`proto/loop/`, SPEC §5): 10 µs a tick for a party of four and 50 µs for a
 shard of twenty — 0.3 % of one core per live shard — a replay of a twenty-delver run in 0.3 s,
-and a per-tick JSON log of 231 KB a run under brotli, several times the 40 KB until a compact
+and a per-tick JSON log of 214 KB a run under brotli, several times the 40 KB until a compact
 encoding in 100 ms batches is written. The conclusion stands.* **Paid acquisition cannot pay
 back:** a first-time minter costs $50–120 by an ad network's own benchmark (HypeLab, 2026-03-05)
 against an $11.80 kit of which the operator keeps nothing; the median mobile game keeps under
