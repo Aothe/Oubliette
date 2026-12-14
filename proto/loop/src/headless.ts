@@ -26,7 +26,7 @@ if (args.includes("--danger")) setDanger(parseInt(opt("danger", "100"), 10));
 const COLS: [string, number, (r: Summary) => number | string][] = [
   ["runs", 5, (r) => r.runs], ["n", 3, (r) => r.delvers], ["danger", 7, (r) => r.danger], ["boss%", 7, (r) => r.bossKillPct], ["boss s", 7, (r) => r.bossSeconds], ["through", 8, (r) => r.throughPerRun],
   ["deaths", 7, (r) => r.deathsPerRun], ["death%", 7, (r) => r.deathPctPerDelver], ["±", 5, (r) => r.deathPctSe], ["byTurnkey%", 11, (r) => r.turnkeyPctOfDeaths], ["recall", 7, (r) => r.recallsPerRun],
-  ["shutout", 8, (r) => r.sealedOutPerRun], ["extract%", 9, (r) => r.extractPct], ["halt%", 6, (r) => r.haltPct], ["ticks", 7, (r) => r.meanTicks],
+  ["shutout", 8, (r) => r.sealedOutPerRun], ["±", 5, (r) => r.sealedOutSe], ["extract%", 9, (r) => r.extractPct], ["halt%", 6, (r) => r.haltPct], ["ticks", 7, (r) => r.meanTicks],
   ["destroyed%", 11, (r) => r.destroyedPctOfWagered], ["destroyed", 10, (r) => r.valueDestroyedPerRun], ["fresh", 7, (r) => r.freshTablePerRun], ["fresh½", 8, (r) => r.freshBudgetPerRun],
   ["drunk", 7, (r) => r.potionsDrunkPerRun], ["mends", 7, (r) => r.mendsPerRun], ["replays", 8, (r) => `${r.replaysOk}/${r.runs}`], ["resume", 7, (r) => (r.resumeOk === null ? "-" : r.resumeOk ? "ok" : "FAIL")], ["ms", 6, (r) => r.msPerRun],
 ];

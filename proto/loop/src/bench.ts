@@ -174,7 +174,7 @@ export function resumeCheck(log: InputLog, snap: string, at: number): boolean {
 export interface Summary {
   scenario: string; title: string; runs: number; delvers: number; danger: number;
   bossKillPct: number; bossSeconds: number; plateSeconds: number; firstDeadPct: number; lastDeadPct: number; alonePct: number; aloneWonPct: number; throughPerRun: number; deathsPerRun: number; deathPctPerDelver: number; deathPctSe: number; turnkeyPctOfDeaths: number;
-  recallsPerRun: number; sealedOutPerRun: number; extractPct: number; haltPct: number;
+  recallsPerRun: number; sealedOutPerRun: number; sealedOutSe: number; extractPct: number; haltPct: number;
   meanTicks: number; destroyedPctOfWagered: number; valueDestroyedPerRun: number; freshTablePerRun: number; freshBudgetPerRun: number;
   potionsDrunkPerRun: number; potionsLostPerRun: number; mendsPerRun: number; healedPerRun: number;
   replaysOk: number; resumeOk: boolean | null; msPerRun: number;
@@ -193,8 +193,9 @@ export function summarize(sc: Scenario, runs: RunStats[], resumeOk: boolean | nu
   const tn = sum((r) => r.thin.n), tw = sum((r) => r.thin.wagered), fw = sum((r) => r.full.wagered), tp = sum((r) => r.thin.prizes), fp = sum((r) => r.full.prizes);
   const thinShare = tn ? { n: tn, wagerPct: pct(tw, tw + fw), prizePct: pct(tp, tp + fp), deathPct: pct(sum((r) => r.thin.deaths), tn), fullDeathPct: pct(sum((r) => r.full.deaths), sum((r) => r.full.n)) } : null;
   const deaths = sum((r) => r.deaths);
-  // one standard error of the death rate, in points: the runs are independent, the deaths inside one are not
-  const se = runs.length > 1 ? Math.sqrt(sum((r) => (r.deaths - deaths / n) ** 2) / (n * (n - 1))) : 0;
+  // one standard error of a per-run count across the runs: the runs are independent, the delvers inside one are not
+  const seOf = (f: (r: RunStats) => number): number => { const mu = sum(f) / n; return runs.length > 1 ? Math.sqrt(sum((r) => (f(r) - mu) ** 2) / (n * (n - 1))) : 0; };
+  const se = seOf((r) => r.deaths);
   return {
     scenario: sc.name, title: sc.title, runs: runs.length, delvers: sc.delvers, danger: sc.danger ?? DANGER,
     bossKillPct: pct(sum((r) => (r.bossKilled ? 1 : 0)), n),
@@ -203,7 +204,7 @@ export function summarize(sc: Scenario, runs: RunStats[], resumeOk: boolean | nu
     firstDeadPct: pct(sum((r) => (r.firstDead ? 1 : 0)), n), lastDeadPct: pct(sum((r) => (r.lastFate === "dead" ? 1 : 0)), n),
     alonePct: pct(sum((r) => (r.alone ? 1 : 0)), n), aloneWonPct: pct(sum((r) => (r.alone && r.lastFate === "extracted" ? 1 : 0)), n), throughPerRun: per(sum((r) => r.through)), deathsPerRun: per(deaths), deathPctPerDelver: pct(deaths, n * sc.delvers), deathPctSe: Math.round((1000 * se) / sc.delvers) / 10,
     turnkeyPctOfDeaths: pct(causes.turnkey, deaths),
-    recallsPerRun: per(sum((r) => r.recalls)), sealedOutPerRun: per(sum((r) => r.sealedOut)), extractPct: pct(sum((r) => r.extracts), n * sc.delvers), haltPct: pct(sum((r) => (r.reason === "halt" ? 1 : 0)), n),
+    recallsPerRun: per(sum((r) => r.recalls)), sealedOutPerRun: per(sum((r) => r.sealedOut)), sealedOutSe: Math.round(100 * seOf((r) => r.sealedOut)) / 100, extractPct: pct(sum((r) => r.extracts), n * sc.delvers), haltPct: pct(sum((r) => (r.reason === "halt" ? 1 : 0)), n),
     meanTicks: Math.round(sum((r) => r.ticks) / n), destroyedPctOfWagered: pct(sum((r) => r.valueDestroyed), sum((r) => r.valueWagered)), valueDestroyedPerRun: per(sum((r) => r.valueDestroyed)),
     freshTablePerRun: per(sum((r) => r.freshTable)), freshBudgetPerRun: per(sum((r) => r.freshBudget)),
     potionsDrunkPerRun: per(sum((r) => r.potionsDrunk)), potionsLostPerRun: per(sum((r) => r.potionsLost)),
