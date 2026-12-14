@@ -100,28 +100,32 @@ export function freshKit(skill: C.SkillId, rng: Rng): (C.Item | null)[] {
 export function wagerValue(wager: (C.Item | null)[]): number { let v = 0; for (const it of wager) v += C.itemValue(it); return v; }
 
 /** Reject a config the simulation could not replay: every number a safe integer, every item known. */
+/** The widest a dial may be set: far past anything a run needs, and well inside exact integer arithmetic. */
+export const LIMITS = { delvers: 255, packScale: 5000, danger: 10000, hardTicks: 3_600_000, bossHp: 100_000_000, plateTicks: 36_000, openTicks: 36_000, secretWords: 16 };
 export function validateConfig(cfg: RunConfig): void {
-  const int = (v: unknown, what: string, min = -Infinity): void => {
-    if (!Number.isSafeInteger(v) || (v as number) < min) throw new Error(`config: ${what} must be a safe integer${min > -Infinity ? ` of at least ${min}` : ""}, got ${String(v)}`);
+  const int = (v: unknown, what: string, min: number, max: number): void => {
+    if (!Number.isSafeInteger(v) || (v as number) < min || (v as number) > max) throw new Error(`config: ${what} must be an integer from ${min} to ${max}, got ${String(v)}`);
   };
-  int(cfg.seed.dungeon, "seed.dungeon"); int(cfg.seed.entryBlock, "seed.entryBlock");
-  if (!Array.isArray(cfg.seed.secret) || cfg.seed.secret.length === 0) throw new Error("config: seed.secret must be a non-empty array");
-  cfg.seed.secret.forEach((w, i) => int(w, `seed.secret[${i}]`));
-  if (cfg.packScale !== undefined) int(cfg.packScale, "packScale", 0);
-  if (cfg.danger !== undefined) int(cfg.danger, "danger", 0);
-  for (const k of ["hardTicks", "bossHp", "plateTicks", "openTicks"] as const) if (cfg[k] !== undefined) int(cfg[k], k, 1);
-  if (!Array.isArray(cfg.delvers) || cfg.delvers.length === 0) throw new Error("config: at least one delver");
+  const U32 = 0xffffffff;
+  if (!cfg || typeof cfg !== "object" || !cfg.seed || typeof cfg.seed !== "object") throw new Error("config: a seed is needed");
+  int(cfg.seed.dungeon, "seed.dungeon", 0, U32); int(cfg.seed.entryBlock, "seed.entryBlock", 0, U32);
+  if (!Array.isArray(cfg.seed.secret) || cfg.seed.secret.length === 0 || cfg.seed.secret.length > LIMITS.secretWords) throw new Error(`config: seed.secret must be an array of 1 to ${LIMITS.secretWords} words`);
+  cfg.seed.secret.forEach((w, i) => int(w, `seed.secret[${i}]`, 0, U32));
+  if (cfg.packScale !== undefined) int(cfg.packScale, "packScale", 0, LIMITS.packScale);
+  if (cfg.danger !== undefined) int(cfg.danger, "danger", 0, LIMITS.danger);
+  for (const k of ["hardTicks", "bossHp", "plateTicks", "openTicks"] as const) if (cfg[k] !== undefined) int(cfg[k], k, 1, LIMITS[k]);
+  if (!Array.isArray(cfg.delvers) || cfg.delvers.length === 0 || cfg.delvers.length > LIMITS.delvers) throw new Error(`config: 1 to ${LIMITS.delvers} delvers`);
   cfg.delvers.forEach((d, i) => {
-    if (typeof d.name !== "string" || !Array.isArray(d.wager) || d.wager.length !== 5) throw new Error(`config: delver ${i} needs a name and five wager slots`);
+    if (!d || typeof d.name !== "string" || !Array.isArray(d.wager) || d.wager.length !== 5) throw new Error(`config: delver ${i} needs a name and five wager slots`);
     d.wager.forEach((it, slot) => {
       if (it === null) return;
-      if (!C.ITEMS[it.id]) throw new Error(`config: delver ${i} slot ${slot}: unknown item ${String(it.id)}`);
+      if (!it || typeof it.id !== "string" || !Object.hasOwn(C.ITEMS, it.id)) throw new Error(`config: delver ${i} slot ${slot}: unknown item ${String(it && it.id)}`);
       if (C.ITEMS[it.id].slot !== slot) throw new Error(`config: delver ${i}: ${it.id} does not go in slot ${slot}`);
-      int(it.dur, `delver ${i} slot ${slot} dur`);
+      int(it.dur, `delver ${i} slot ${slot} dur`, 0, 100);
     });
     // the slice's gate: nothing enters with nothing fettered, and the skill alone is not a wager
     if (!d.wager.slice(0, 4).some(Boolean)) throw new Error(`config: delver ${i} has nothing fettered`);
-    if (d.potions !== undefined) { int(d.potions, `delver ${i} potions`, 0); if (d.potions > C.POTION.pouch) throw new Error(`config: delver ${i} brings ${d.potions} potions; the pouch holds ${C.POTION.pouch}`); }
+    if (d.potions !== undefined && (!Number.isSafeInteger(d.potions) || d.potions < 0 || d.potions > C.POTION.pouch)) throw new Error(`config: delver ${i} brings ${String(d.potions)} potions; the pouch holds 0 to ${C.POTION.pouch}`);
   });
 }
 function deepFreeze<T>(o: T): T {

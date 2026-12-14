@@ -215,7 +215,12 @@ test("config: a run is a frozen copy of its config, the config is in the hash, a
   for (const dial of [{ danger: 400 }, { plateTicks: 60 }, { openTicks: 60 }, { bossHp: 1000 }, { packScale: 50 }, { hardTicks: 99 }]) {
     assert.notEqual(stateHash(createRun(party(21, 2, dial))), stateHash(createRun(party(21, 2))), `a run that differs only in ${Object.keys(dial)[0]} hashes differently at tick 0`);
   }
-  for (const bad of [{ danger: 0.5 }, { hardTicks: Infinity }, { bossHp: NaN }, { packScale: "300" as unknown as number }, { plateTicks: 0 }, { openTicks: -1 }]) assert.throws(() => createRun(party(21, 2, bad)), JSON.stringify(bad));
+  for (const bad of [{ danger: 0.5 }, { hardTicks: Infinity }, { bossHp: NaN }, { packScale: "300" as unknown as number }, { plateTicks: 0 }, { openTicks: -1 },
+    { bossHp: 2 ** 52 }, { packScale: 1e9 }, { danger: -1 }, { hardTicks: 1e12 }]) assert.throws(() => createRun(party(21, 2, bad)), JSON.stringify(bad));
+  assert.throws(() => createRun({ ...party(21, 2), seed: { ...seedFrom(21), dungeon: -1 } }), "a seed word is a uint32");
+  assert.throws(() => createRun(party(21, 256)), /delvers/, "a shard has a size");
+  assert.throws(() => createRun({ ...party(21, 2), delvers: [{ name: "x", wager: [{ id: "constructor", dur: 50 }, null, null, null, null] }] }), /unknown item/, "an item id is looked up among the items, not on the object's prototype");
+  assert.throws(() => createRun({ ...party(21, 2), delvers: [{ name: "x", wager: [{ id: "wand1", dur: 101 }, null, null, null, null] }] }));
   assert.throws(() => createRun({ ...party(21, 2), seed: { ...seedFrom(21), secret: [1.5] } }));
   assert.throws(() => createRun({ ...party(21, 2), delvers: [{ name: "x", wager: [null, null, null, null, { id: "wand1", dur: 50 }] }] }), "an item in the wrong slot");
   assert.throws(() => createRun({ ...party(21, 2), delvers: [{ name: "x", wager: [null, null, null, null, { id: "slip1", dur: 90 }] }] }), /nothing fettered/, "the skill alone is not a wager: the slice's gate lets nothing in with nothing fettered");
