@@ -211,7 +211,7 @@ behaviour a death-rate economy wants, since it trades time for risk voluntarily.
 **Run lengths.** No source gives typical lengths; only records (speedrun.com, above, all with
 full pets, most solo): Pirate Cave 1 s, Undead Lair 27–36 s, Abyss 31–102 s, Lost Halls 5–10 min,
 Shatters 4 (group, old) to 22 min (solo, new), Sanctuary 5–8 min, Tomb 10 min. *Inference:* a
-normal clear is several times the record; the slice's 2–4 minutes (`docs/loop-design.md`) sits
+normal clear is several times the record; the slice's 2–4 minutes (a loop-design working note, never committed) sits
 with the mid-tier dungeons, and a "second dungeon" at 5–7 minutes would still be short of RotMG's
 endgame.
 

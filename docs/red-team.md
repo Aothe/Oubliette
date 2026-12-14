@@ -2,7 +2,8 @@
 
 *2026-10-03. Three independent attackers (protocol, player/guild, market/token) each hunted the
 design as written — SPEC with its §2 decisions on skills and recall, `docs/bot-resistance.md`,
-`docs/loop-design.md`, the v1 simulation — and the orchestrator added its own candidates and
+the v1 simulation, and a loop-design working note with a paper loop prototype that was never
+committed to this repo (*Not verified*) — and the orchestrator added its own candidates and
 judged the merged list against the live chain measurements in `probe/chain/`. A fourth lens
 (operator/insider/griefer/legal) and the planned three-skeptic pass were cut off by a session
 limit; the operator and insider cases below come from the other lenses and the orchestrator.
@@ -365,3 +366,7 @@ the token leg of the mint by value, not by count — the operator's call, since 
 - The insider lens did not run: shard assignment by the operator, server-side input censorship
   as a business (D6 covers the mechanism), and cold-start failures (an empty exchange, a token
   nobody sells) are covered only in passing.
+- The loop-design note the lenses read, and the paper loop prototype whose kit damage (B1, B3)
+  and fame (B6) numbers are quoted, were working files of the 2026-10-03 session and were never
+  committed; those numbers cannot be reproduced from this repo and stand as judgements until a
+  committed prototype measures them.
