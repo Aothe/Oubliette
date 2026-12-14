@@ -20,7 +20,8 @@ build time has been measured for anything in this repo.*
    revenue line (§2 "How the operator is paid"); the repair leg pays the bills.
 3. **Four things are large and only one of them is the game.** In order of risk: the
    deterministic fixed-tick server with its input log and replay (large, and SPEC §5 still marks
-   its capacity *assumed*); the client ported onto that server — the slice runs seeded floats and
+   its capacity *assumed*; since 2026-12-14 a prototype of its simulation exists, `proto/loop/`,
+   below); the client ported onto that server — the slice runs seeded floats and
    must become a renderer of fixed-point state (medium); the contracts — Gear, Items, Runs,
    Treasury and the minimal Exchange — with the twelve rules written into them (medium, plus the
    counsel pass and a review before any of it holds value); wallet login with session keys and a
@@ -37,7 +38,7 @@ build time has been measured for anything in this repo.*
 | Piece | What it is | Size | Depends on |
 |---|---|---|---|
 | The dungeon | the Gaol as the slice plays it today: six rooms, the sealed door, the Turnkey, potions, the tuned rooms | done in the slice; port to the server | the server |
-| The server | deterministic, fixed-point, fixed tick; signed 100 ms input batches with receipts; a hard tick limit; the failure rules of `docs/chain.md` §4 written before a line of it; the input log published before loot can sell | **large** | engine choice (SPEC §4) |
+| The server | deterministic, fixed-point, fixed tick; signed 100 ms input batches with receipts; a hard tick limit; the failure rules of `docs/chain.md` §4 written before a line of it; the input log published before loot can sell | **large**; the simulation, the log and the replay checker exist as a prototype (`proto/loop/`), the networking, the signing and the sessions do not | engine choice (SPEC §4) |
 | The client | the slice's renderer over the server's state, prediction only; placeholder art stays | medium | the server |
 | Login | the wallet is the login (§2); a session key authorised once per session; a relayer so entry is one pop-up-free transaction | medium | — |
 | The hub | the village (§2, 2026-10-22) as the lobby: the desks are the chain screens — strongbox, fettering, the gate, the mint, the Roll read from chain events, the Ledger over the exchange | small over what exists; the desks are panels over calls | login, contracts |
@@ -124,7 +125,8 @@ Sequence, not dates. Each line names what it needs before it can start.
    lottery shape, stake-weighted prizes, delivering nothing to US persons in v0 (no stock drops
    makes this easier). Needs nothing; blocks every contract.
 3. **The engine choice** (SPEC §4): TypeScript or Rust for the server, the slice's renderer kept
-   for the client. Needs nothing; blocks the server.
+   for the client. Needs nothing; blocks the server. *The prototype of step 6 is TypeScript; that
+   is evidence for one option, not the choice.*
 4. **The key's price, simulated** — a per-run token (and ETH?) cost patched into `sim/economy2.py` in
    the treadmill style, with and without a free first entry a day, against runs, priced-out share
    and the sink; pre-registered. Needs nothing; sets the key before the contracts fix it.
@@ -134,6 +136,14 @@ Sequence, not dates. Each line names what it needs before it can start.
    treasury ETH (research agenda item 6). Needs 2, 4 and the Pons probe.
 6. **The server**, fixed-point, with the input log and the replay checker; the slice's dungeon,
    enemies, boss, door, potions and skills re-implemented in it. Needs 3; the largest piece.
+   *Begun as a prototype (`proto/loop/`, SPEC §5, 2026-12-14): the slice of 2026-10-23
+   re-implemented in integers and checked against it hit for hit, an input log that replays to a
+   hash, a snapshot that resumes, 50 µs a tick for twenty delvers. Still to write: the network
+   layer, signed 100 ms batches with receipts, a compact log (its per-tick JSON is 231 KB a run
+   under brotli, eight times `docs/chain.md`'s 27 KB), sessions, and the failure rules beyond the
+   ten-minute halt. Its bench also found two things this plan did not know: measured to twenty by
+   the slice's rule the Turnkey lasts 13 seconds, and the plate fires on one delver's three
+   seconds.*
 7. **The client port**: the slice becomes a renderer with prediction over the server's state;
    login, session key, relayer; the village desks as panels over the contracts. Needs 6 and 5.
 8. **Dress rehearsal on the testnet**: a scripted launch day end to end, twenty people, a death,
@@ -152,9 +162,12 @@ spend per delver is measured, which the gauge release is for.
 ## 6. Open, and in whose hands
 
 - **The operator:** the engine (§4 step 3); the ticker and the payout recipient; when to run the
-  play test; the key's shape once simulated (how it is got, its price, a free first entry or not).
+  play test; the key's shape once simulated (how it is got, its price, a free first entry or not);
+  what measures the Turnkey and the rooms to a shard of twenty, and whether a shard's plate needs
+  more than one delver's three seconds (`proto/loop/README.md`, 2026-12-14).
 - **The repo:** the Pons transfer probe; the mint-price source (§3 item 5); the server's capacity
-  at twenty players (SPEC §5, *assumed*); build time for every line above (none measured).
+  at twenty players (SPEC §5: the simulation alone is measured, the networked server *assumed*);
+  build time for every line above (none measured).
 - **Counsel:** the lottery shape and stake-weighted prizes (SPEC §6).
 
 ## Not verified
@@ -162,4 +175,5 @@ spend per delver is measured, which the gauge release is for.
 Nothing in this plan is measured except what it cites. Build sizes are relative judgements. The
 Pons mechanics rest on readings from 2026-10-02/03 and two secondary sources; the docs site must
 be re-read before launch day. Whether a twenty-player deterministic server holds at bullet-hell
-tick rates in the browser is assumed, not shown (SPEC §5).
+tick rates in the browser is assumed, not shown (SPEC §5): its simulation is measured at 50 µs a
+tick (`proto/loop/`), its network is not built.

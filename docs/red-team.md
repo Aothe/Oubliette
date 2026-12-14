@@ -150,7 +150,14 @@ or mid-recall, and twenty people fight a boss they did not choose. Read the othe
 delver locks on crossing), outsiders fight short-handed while the puller waits, or steps in at
 the end to count as a finisher. Will happen by accident in the first multiplayer test. *Fix:* a
 door that seals — a ready plate with a short timer; anyone not on it is recalled with wager and
-no loot; the boss scales to the number inside; no late entry.
+no loot; the boss scales to the number inside; no late entry. *Decided 2026-10-20 (SPEC §2) and
+built in the slice as a plate that fires after three seconds with anyone on it. Measured with
+bots, 2026-12-14 (`proto/loop/`, SPEC §5): the fix moves the problem rather than ending it — one
+delver's three seconds now send the rest home with their wager instead of locking them in. A
+shard that waits for itself loses 0.47 of twenty a run to the plate; one impatient member doubles
+that, and in one run of sixty went through alone while nineteen recalled; a member who runs the
+rooms alone to be first died in 60 of 60. Open: a quorum on the plate, and what measures the boss
+to twenty — by the slice's rule he lasts 13 seconds.*
 
 **C3. Connectivity bounty.** *(protocol; holds; 4, 3.)* Equips and entries are public, so an
 attacker knows which run holds the valuable kits; when the boss wakes and recall is shut, a
@@ -331,13 +338,23 @@ the token leg of the mint by value, not by count — the operator's call, since 
    with and without the budget. Open: learning and arrivals; b between 0.25 and 0.5 across the
    grid and its cost at today's death rate; the window; a value-weighted budget.*
 2. **Measure Mend, stripping and the sealed door in the slice** (A1, B1, C2): 60 seeded runs
-   each, scripted allies.
+   each, scripted allies. *Done with bots, not people (`proto/loop/`, SPEC §5, 60 runs × 20 at
+   the danger where bots land in the band): no Mend 26.3 % of delver-runs dying, seven casual
+   Menders 7.8 %, six staggered no better; the gate now refuses a skill-only wager, and one-piece
+   wagers win 31.6 % of prize value for a third of the stake under value-weighted rolls, dying
+   14.8 % against 9.2 %; the plate as under C2 above. Open: the same sixty runs with people.*
 3. **Write the contribution and weighting formula on paper and attack it** (B1–B3) before any
    code; send the stake-weighting question to counsel with the lottery question.
 4. **Fuzz the deterministic sim** (D5) through the loop prototype's headless runner; kill and
-   resume mid-run.
+   resume mid-run. *Done in part (`proto/loop/`): `npm run fuzz` throws garbage inputs and odd
+   configurations at it, 50 runs and 138,000 ticks with no failure; every bench scenario kills
+   one run at tick 1,800 and resumes it from a snapshot to the same hash; the ten-minute halt
+   rule is implemented. Open: fuzzing in CI, and a halt rule written for the contract.*
 5. **Prototype signed input batches and receipts** (D6) in the loop prototype; replay one log
-   through three browser engines (floats are not fixed-point).
+   through three browser engines (floats are not fixed-point). *The log and the replay exist
+   (`proto/loop/`): the state is integers only, headless Chromium and Node replay each other's
+   logs to the same hash, and the client saves and loads a log so another browser can be tried
+   by hand. Open: the batches are unsigned and per tick, and no engine but V8 has run one.*
 6. **Contract tests on the first draft** (D2–D4, D8): a fuzzer holding only the settlement key;
    a finisher that always reverts; a double entry; who can move treasury ETH.
 7. **Extend the sim's price shock to 0.1–10× and a pump-then-dump** (E1, E2); measure real Pons
@@ -369,4 +386,6 @@ the token leg of the mint by value, not by count — the operator's call, since 
 - The loop-design note the lenses read, and the paper loop prototype whose kit damage (B1, B3)
   and fame (B6) numbers are quoted, were working files of the 2026-10-03 session and were never
   committed; those numbers cannot be reproduced from this repo and stand as judgements until a
-  committed prototype measures them.
+  committed prototype measures them. `proto/loop/` (2026-12-14) is the committed loop prototype;
+  its bench re-measures A1, A2, B1 and C2 with scripted delvers (SPEC §5), and its kit numbers,
+  not the paper ones, are the ones to cite.

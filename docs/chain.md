@@ -104,7 +104,7 @@ storing it saves 115,000–457,000 gas per run; nothing comes near the 32 M limi
 
 **The input log.** 20 players × 60 ticks × 180 s: 432 KB raw, 27 KB as change records with aim
 logged on shot ticks and brotli; posting it whole as calldata would be $0.04 a run ($18 a day at
-1,000 delvers; checked live, 450,880 gas); the 32-byte hash inside settlement is $0.00004.
+1,000 delvers; checked live, 450,880 gas); the 32-byte hash inside settlement is $0.00004. *Not yet so in code: the loop prototype (`proto/loop/`, 2026-12-14) logs every change of input per tick as JSON — 36,809 frames for a 64 s run of twenty, 231 KB under brotli. The change-record encoding and the 100 ms batches this figure assumes are still to write.*
 
 ## 3. Randomness (`probe/chain/randomness.mjs`, 2026-10-02)
 

@@ -33,3 +33,4 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | `CLAUDE.md` | orientation, working agreements and measured facts for anyone (or anything) working here |
 | `proto/visual/` | the visual slice — placeholder pixel art drawn in code, playable; open `index.html` |
 | `art/` | the art bank — every sprite as data, with a gallery page; banked for dungeons after the first; open `index.html` |
+| `proto/loop/` | the loop prototype — the slice's dungeon on a deterministic fixed-point tick with a replayable input log, scripted delvers and a bench; `npm run build`, then open `index.html` |

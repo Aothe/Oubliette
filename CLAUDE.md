@@ -17,8 +17,9 @@ not play-to-earn: permadeath is the sink the genre never had.
 
 ## Quick orientation
 
-- Python 3.11 for the simulations (`requirements.txt`, venv at `.venv`). No game engine, no
-  service, no contracts yet. `contracts/` (Foundry) and `game/` come later and are not started.
+- Python 3.11 for the simulations (`requirements.txt`, venv at `.venv`); Node 22 for the probes,
+  the art check, the slice's scripts and the loop prototype. No game engine, no service, no
+  contracts yet. `contracts/` (Foundry) and `game/` come later and are not started.
 - `proto/visual/` is the visual slice (2026-10-02): one self-contained `index.html`, no build, no
   dependencies, no image files — every sprite is a letter grid in the source, coloured from one
   35-entry palette and drawn at runtime. Placeholder art and invented names (class, boss, items);
@@ -63,6 +64,22 @@ not play-to-earn: permadeath is the sink the genre never had.
   slice does not load it and still carries its own copy of the 22 sprites it draws.
   `node art/check.cjs` validates the bank and fails if those copies drift;
   `node art/shots.cjs` screenshots the gallery into `art/out/` (gitignored).
+- `proto/loop/` is the loop prototype (2026-10-10; ported 2026-12-14 to the slice of 2026-10-23),
+  SPEC §8 step 3 and the core of the server in `docs/release.md`: TypeScript, no runtime
+  dependencies. The slice's dungeon, mobs, potions and plate door on a deterministic 60 Hz
+  fixed-point tick (`src/sim.ts`, numbers in `src/content.ts`: integers only, a committed sine
+  table, rolls from a committed secret), an input log that replays to a hash (`src/log.ts`),
+  scripted delvers with a reaction time (`src/bots.ts`), a bench of the red team's scenarios
+  (`src/bench.ts`, `src/headless.ts`), a browser client that draws from `art/` and can save and
+  replay any run (`index.html`, `src/client.ts`), and `tools/parity.ts`, which loads the slice
+  and checks the port against it: dungeons tile for tile, the Turnkey hit for hit. **When the
+  slice's rules or numbers change, port them and run `npm run parity`.** Beyond the slice, from
+  `docs/red-team.md`: the halt rule, and settlement as the §3.5 lottery with the dead paying a
+  later run and a fresh-drop budget. The village and the Gatehouse are not in it: a hub does not
+  run on this tick. The bench's danger dial (×3) is where its bots land in the economy's band,
+  not a game number; at the slice's own numbers they do not die. Nobody has played it.
+  `npm run build` bundles the client into `dist/` (gitignored); `out/` holds bench output and
+  screenshots (gitignored).
 - `sim/` is the economy: agent-based, seeded, fast. `sim/out/` is gitignored.
 - `probe/chain/` holds read-only measurements of RH Chain (2026-10-02/03): `census.mjs` (cadence,
   fees, finality, control, infrastructure), `randomness.mjs` (block-hash predictability, the
@@ -105,12 +122,18 @@ not play-to-earn: permadeath is the sink the genre never had.
   burn on the pre-registered floor at 2×, under it at 4×), per-run danger raised with length more
   than restores the sink (mints ×2, because boss drops are per run) at 13 % / 27 % of runs ending in
   death, and wear per stage restores repair burn and nothing else.
-  The slice has the sealed boss door, the Gatehouse, potions and two tuning passes (SPEC §5, played
-  by the operator 2026-10-22/23). Nothing else built. Next: the village hub in the slice (SPEC §2,
-  2026-10-22 — a first cut exists unmerged on `feat/slice-village`), the rooms' threat (SPEC §4),
-  then the thirty-run play test; dungeon two under the band per hour (SPEC §2); or a v2 sim for
-  the gaps §8 step 2 lists (token cash-out, learned merchant spreads, a wealth effect on demand,
-  real budgets).
+  The slice has the sealed boss door, the Gatehouse, potions, two tuning passes and the village
+  (SPEC §5, played by the operator 2026-10-22/23). `proto/loop/` (2026-12-14) is that slice's loop
+  on a deterministic fixed-point tick with a replayable log: 1,063 of 1,063 bench runs replay, the
+  Turnkey matches the slice hit for hit, and its bot bench finds that a kitted bot party does not
+  die at the slice's numbers, that the Turnkey measured to twenty lasts 13 s, and that one
+  impatient delver at the plate can send nineteen home (SPEC §5). Nothing else built. Next, in the
+  order of `docs/release.md` §4: the thirty-run play test on the slice; the twelve rules on paper
+  and counsel; the engine choice; the key's price simulated; then contracts, the server from
+  `proto/loop/`, and the client port. Also open: what measures the Turnkey and the rooms to a
+  shard of twenty, and the plate's rule for a shard (`proto/loop/README.md`); dungeon two under
+  the band per hour (SPEC §2); a v2 sim for the gaps §8 step 2 lists (token cash-out, learned
+  merchant spreads, a wealth effect on demand, real budgets).
 
 ## Commands
 
@@ -130,6 +153,11 @@ cd probe/chain/gas && npm ci && node gas.mjs               # per-action gas, loc
 .venv/bin/python sim/treadmill.py                      # red team A1/A2: organisation x mastery x fresh-drop budget on v1, pre-registered; 210 runs x 10,000 days, ~20 min on 3 workers; tail -f sim/out/treadmill.log; --repro, --report
 .venv/bin/python sim/run_length.py                     # E1/E4 (docs/dungeons.md): run length x per-run danger x wear on v1, pre-registered; 80 runs x 10,000 days, ~4 min on 3 workers; tail -f sim/out/run_length.log; --repro, --report
 node probe/chain/pons.mjs > probe/chain/out/pons.txt       # Pons v2 token: transfers, burn, payout redirect, all simulated read-only on three launched tokens, ~1 min
+cd proto/loop && npm ci && npm run check && npm test && npm run fuzz   # the loop prototype: typecheck, the slice's numbers and determinism, garbage-input fuzz; Node >= 22.6
+npm run parity                                         # the port against the slice in headless Chromium: 48 dungeons, the Turnkey hit for hit, ~1 min; needs playwright
+npm run bench -- --runs 60                             # the red team's scenarios on scripted delvers at danger x3, ~3 min; out/bench-*.json; --danger 100 for the slice's numbers; `scan` sweeps the dial
+npm run build && open index.html                       # bundle the client (dist/, gitignored) and play; save a run, load it in another browser, read the verdict
+node shots.cjs                                         # screenshots into out/ and the in-browser replay check (needs playwright)
 ```
 
 ## Working agreements

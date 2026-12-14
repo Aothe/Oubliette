@@ -3,7 +3,8 @@
 *2026-10-23. A plain-English map of the system as decided, for the operator. Every row points at
 where the rule lives (SPEC §2 decisions, §3 mechanism, `docs/chain.md` §4, `docs/red-team.md`
 rules 1–12, `docs/launchpad.md`, `docs/release.md`). Numbers marked "placeholder" are the slice's
-or the model's, not decisions. Nothing below is built except the slice; see `docs/release.md`.*
+or the model's, not decisions. Nothing below is built except the slice and a prototype of the
+server's simulation (`proto/loop/`, 2026-12-14); see `docs/release.md`.*
 
 ## In one breath
 
