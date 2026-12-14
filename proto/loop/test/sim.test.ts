@@ -209,6 +209,12 @@ test("settlement: every wagered item of the dead is burned or pooled exactly onc
   // under a budget of half the value destroyed (120), only the potions fit
   const b = settle(s, { poolIn, settleBlock: 1, fresh: { mode: "budget", value: 120 } });
   assert.equal(b.freshValue, 45); assert.equal(b.freshItems, 3);
+  // what a settlement is given is checked: a budget that is not a number must not mint the whole table
+  assert.equal(settle(s, { poolIn, settleBlock: 1, fresh: { mode: "budget", value: 0 } }).freshValue, 0);
+  for (const bad of [{ fresh: { mode: "budget", value: NaN } }, { fresh: { mode: "budget" } }, { fresh: { mode: "budget", value: -1 } }, { fresh: { mode: "budget", value: 0.5 } }, { fresh: { mode: "all" } }, { fresh: null },
+    { settleBlock: 1.5 }, { settleBlock: undefined }, { settleBlock: -1 }, { poolIn: null }, { poolIn: [{ id: "constructor", dur: 1 }] }, { poolIn: [{ id: "potion", dur: 100 }] }, { poolIn: [{ id: "robe3", dur: 33.5 }] }, { poolIn: [null] }]) {
+    assert.throws(() => settle(s, { poolIn, settleBlock: 1, fresh: { mode: "table" }, ...bad } as unknown as SettleOpts), /^Error: settle: /, JSON.stringify(bad));
+  }
   // nobody extracted: the gear carries over, the potions do not
   for (const i of [0, 1]) { s.delvers[i].status = "dead"; s.delvers[i].fate = ["burn", "burn", "burn", "", "burn"]; }
   const n = settle(s, { poolIn, settleBlock: 1, fresh: { mode: "table" } });
@@ -239,6 +245,16 @@ test("config: a run is a frozen copy of its config, the config is in the hash, a
   assert.throws(() => createRun({ ...party(21, 2), delvers: [{ name: "x", wager: [null, null, null, null, { id: "slip1", dur: 90 }] }] }), /nothing fettered/, "the skill alone is not a wager: the slice's gate lets nothing in with nothing fettered");
   assert.throws(() => createRun({ ...party(21, 2), delvers: [{ name: "x", wager: freshKit(0, new Rng(1)), potions: 6 }] }), /pouch/);
   assert.throws(() => new Rng(1).below(1 << 21), "below() refuses what it cannot draw exactly");
+  // a hole in an array reads as nothing, hashes as zero and comes back from JSON as null: it is refused where it is made
+  const noWord = party(21, 2); noWord.seed.secret = [...noWord.seed.secret, 0, 5]; delete (noWord.seed.secret as unknown[])[noWord.seed.secret.length - 2];
+  assert.throws(() => createRun(noWord), /seed\.secret\[\d+\]/, "a hole in the secret is not a zero");
+  const noDelver = party(21, 3); delete (noDelver.delvers as unknown[])[1];
+  assert.throws(() => createRun(noDelver), /delver 1/);
+  const noSlot = party(21, 2); delete (noSlot.delvers[0].wager as unknown[])[3];
+  assert.throws(() => createRun(noSlot), /slot 3/, "an empty slot is null, as JSON writes it");
+  assert.throws(() => createRun({ ...party(21, 2), delvers: [{ name: "x".repeat(65), wager: freshKit(0, new Rng(1)) }] }), /name/, "the name is hashed, so it has a length");
+  const swapped = party(21, 2); [swapped.delvers[0].name, swapped.delvers[1].name] = [swapped.delvers[1].name, swapped.delvers[0].name];
+  assert.notEqual(stateHash(createRun(swapped)), stateHash(createRun(party(21, 2))), "who is who is in the hash");
 });
 
 test("log: the recorder keeps canonical inputs, refuses out-of-order ticks, and the replay tolerates early stamps", () => {

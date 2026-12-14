@@ -99,34 +99,42 @@ export function freshKit(skill: C.SkillId, rng: Rng): (C.Item | null)[] {
 }
 export function wagerValue(wager: (C.Item | null)[]): number { let v = 0; for (const it of wager) v += C.itemValue(it); return v; }
 
-/** Reject a config the simulation could not replay: every number a safe integer, every item known. */
 /** The widest a dial may be set: far past anything a run needs, and well inside exact integer arithmetic. */
-export const LIMITS = { delvers: 255, packScale: 5000, danger: 10000, hardTicks: 3_600_000, bossHp: 100_000_000, plateTicks: 36_000, openTicks: 36_000, secretWords: 16 };
+export const LIMITS = { delvers: 255, name: 64, packScale: 5000, danger: 10000, hardTicks: 3_600_000, bossHp: 100_000_000, plateTicks: 36_000, openTicks: 36_000, secretWords: 16 };
+const U32 = 0xffffffff;
+function needInt(v: unknown, what: string, min: number, max: number): void {
+  if (!Number.isSafeInteger(v) || (v as number) < min || (v as number) > max) throw new Error(`${what} must be an integer from ${min} to ${max}, got ${String(v)}`);
+}
+/** An item from outside — a wager slot, the pool carried in — is one of the items, with a whole durability. */
+function needItem(it: C.Item | null | undefined, what: string): C.Item {
+  if (!it || typeof it.id !== "string" || !Object.hasOwn(C.ITEMS, it.id)) throw new Error(`${what}: unknown item ${String(it && it.id)}`);
+  needInt(it.dur, `${what} dur`, 0, 100);
+  return it;
+}
+/** Reject a config the simulation could not replay: every number a safe integer, every item known.
+ *  Arrays are read by index: `forEach` steps over a hole, and a hole does not survive the JSON a
+ *  log or a snapshot is kept as. */
 export function validateConfig(cfg: RunConfig): void {
-  const int = (v: unknown, what: string, min: number, max: number): void => {
-    if (!Number.isSafeInteger(v) || (v as number) < min || (v as number) > max) throw new Error(`config: ${what} must be an integer from ${min} to ${max}, got ${String(v)}`);
-  };
-  const U32 = 0xffffffff;
   if (!cfg || typeof cfg !== "object" || !cfg.seed || typeof cfg.seed !== "object") throw new Error("config: a seed is needed");
-  int(cfg.seed.dungeon, "seed.dungeon", 0, U32); int(cfg.seed.entryBlock, "seed.entryBlock", 0, U32);
+  needInt(cfg.seed.dungeon, "config: seed.dungeon", 0, U32); needInt(cfg.seed.entryBlock, "config: seed.entryBlock", 0, U32);
   if (!Array.isArray(cfg.seed.secret) || cfg.seed.secret.length === 0 || cfg.seed.secret.length > LIMITS.secretWords) throw new Error(`config: seed.secret must be an array of 1 to ${LIMITS.secretWords} words`);
-  cfg.seed.secret.forEach((w, i) => int(w, `seed.secret[${i}]`, 0, U32));
-  if (cfg.packScale !== undefined) int(cfg.packScale, "packScale", 0, LIMITS.packScale);
-  if (cfg.danger !== undefined) int(cfg.danger, "danger", 0, LIMITS.danger);
-  for (const k of ["hardTicks", "bossHp", "plateTicks", "openTicks"] as const) if (cfg[k] !== undefined) int(cfg[k], k, 1, LIMITS[k]);
+  for (let i = 0; i < cfg.seed.secret.length; i++) needInt(cfg.seed.secret[i], `config: seed.secret[${i}]`, 0, U32);
+  if (cfg.packScale !== undefined) needInt(cfg.packScale, "config: packScale", 0, LIMITS.packScale);
+  if (cfg.danger !== undefined) needInt(cfg.danger, "config: danger", 0, LIMITS.danger);
+  for (const k of ["hardTicks", "bossHp", "plateTicks", "openTicks"] as const) if (cfg[k] !== undefined) needInt(cfg[k], `config: ${k}`, 1, LIMITS[k]);
   if (!Array.isArray(cfg.delvers) || cfg.delvers.length === 0 || cfg.delvers.length > LIMITS.delvers) throw new Error(`config: 1 to ${LIMITS.delvers} delvers`);
-  cfg.delvers.forEach((d, i) => {
-    if (!d || typeof d.name !== "string" || !Array.isArray(d.wager) || d.wager.length !== 5) throw new Error(`config: delver ${i} needs a name and five wager slots`);
-    d.wager.forEach((it, slot) => {
-      if (it === null) return;
-      if (!it || typeof it.id !== "string" || !Object.hasOwn(C.ITEMS, it.id)) throw new Error(`config: delver ${i} slot ${slot}: unknown item ${String(it && it.id)}`);
+  for (let i = 0; i < cfg.delvers.length; i++) {
+    const d = cfg.delvers[i];
+    if (!d || typeof d.name !== "string" || d.name.length > LIMITS.name || !Array.isArray(d.wager) || d.wager.length !== 5) throw new Error(`config: delver ${i} needs a name of at most ${LIMITS.name} characters and five wager slots`);
+    for (let slot = 0; slot < 5; slot++) {
+      if (d.wager[slot] === null) continue;
+      const it = needItem(d.wager[slot], `config: delver ${i} slot ${slot}`);
       if (C.ITEMS[it.id].slot !== slot) throw new Error(`config: delver ${i}: ${it.id} does not go in slot ${slot}`);
-      int(it.dur, `delver ${i} slot ${slot} dur`, 0, 100);
-    });
+    }
     // the slice's gate: nothing enters with nothing fettered, and the skill alone is not a wager
     if (!d.wager.slice(0, 4).some(Boolean)) throw new Error(`config: delver ${i} has nothing fettered`);
     if (d.potions !== undefined && (!Number.isSafeInteger(d.potions) || d.potions < 0 || d.potions > C.POTION.pouch)) throw new Error(`config: delver ${i} brings ${String(d.potions)} potions; the pouch holds 0 to ${C.POTION.pouch}`);
-  });
+  }
 }
 function deepFreeze<T>(o: T): T {
   if (o && typeof o === "object" && !Object.isFrozen(o)) { Object.freeze(o); for (const k of Object.keys(o as object)) deepFreeze((o as Record<string, unknown>)[k]); }
@@ -597,9 +605,23 @@ export interface RunResult {
   freshValue: number; freshItems: number; prizes: number; awarded: number;
   poolOut: C.Item[];
 }
+/** What a settlement is given is checked like a config. A budget that is not a number would
+ *  otherwise compare false against every price and mint the whole table: the cap must fail shut. */
+export function validateSettle(opts: SettleOpts): void {
+  if (!opts || typeof opts !== "object") throw new Error("settle: options are needed");
+  needInt(opts.settleBlock, "settle: settleBlock", 0, U32);
+  const f = opts.fresh;
+  if (!f || (f.mode !== "table" && f.mode !== "budget")) throw new Error("settle: fresh drops follow the table or a budget");
+  if (f.mode === "budget") needInt(f.value, "settle: the fresh-drop budget", 0, Number.MAX_SAFE_INTEGER);
+  if (!Array.isArray(opts.poolIn)) throw new Error("settle: poolIn is a list of items");
+  for (let i = 0; i < opts.poolIn.length; i++) {
+    if (needItem(opts.poolIn[i], `settle: poolIn[${i}]`).id === "potion") throw new Error(`settle: poolIn[${i}]: the pool holds gear, never consumables`);
+  }
+}
 /** Potions are consumables: they add nothing to the weight of a roll, to the value wagered or to
  *  the value destroyed that a fresh-drop budget is measured against. */
 export function settle(s: RunState, opts: SettleOpts): RunResult {
+  validateSettle(opts);
   const rng = settleRng(s.cfg.seed, opts.settleBlock);
   const out: DelverResult[] = [];
   const poolOut: C.Item[] = [];
@@ -687,7 +709,7 @@ export function stateHash(s: RunState): string {
   h.add(s.tick); h.add(s.phase === "play" ? 0 : 1); h.str(s.reason); h.str(s.door.phase); h.add(s.door.t); h.add(s.door.n); h.add(s.portal ? 1 : 0); h.add(s.nextId);
   h.add(s.delvers.length);
   for (const d of s.delvers) {
-    h.add(d.id); h.add(d.x); h.add(d.y); h.add(d.vx); h.add(d.vy); h.add(d.face); h.add(d.moving ? 1 : 0); h.add(d.hp); h.add(d.maxhp); h.add(d.dmg); h.add(d.fireTicks); h.add(d.skill); h.add(d.light);
+    h.add(d.id); h.str(d.name); h.add(d.x); h.add(d.y); h.add(d.vx); h.add(d.vy); h.add(d.face); h.add(d.moving ? 1 : 0); h.add(d.hp); h.add(d.maxhp); h.add(d.dmg); h.add(d.fireTicks); h.add(d.skill); h.add(d.light);
     h.add(d.cd); h.add(d.scd); h.add(d.dash); h.add(d.ddx); h.add(d.ddy); h.add(d.recall); h.add(d.rlock); h.add(d.flash); h.add(d.fullAt);
     h.add(d.potions); h.add(d.brought); h.add(d.drank); h.add(d.drink); h.add(d.dcd); h.add(d.calmAt); h.add(d.potionsLeft);
     h.add(STATUS_CODE[d.status]); h.add(d.outAt); h.add(d.through ? 1 : 0); h.add(d.sealedOut ? 1 : 0); h.str(d.hitBy); h.str(d.cause);
