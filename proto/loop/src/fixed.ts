@@ -40,7 +40,7 @@ export function dist2(ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax, dy = by - ay;
   return dx * dx + dy * dy;
 }
-/** Rotate (x, y) by an angle. Coordinates stay under 2^22, so the Q14 products stay under 2^37. */
+/** Rotate (x, y) by an angle. Coordinates stay under 2^24 (an aim is clamped there), so the Q14 products stay under 2^39. */
 export function rotate(x: number, y: number, a: number): [number, number] {
   const c = cos(a), s = sin(a);
   return [floorDiv(x * c - y * s, Q14), floorDiv(x * s + y * c, Q14)];
@@ -49,15 +49,21 @@ export function rotate(x: number, y: number, a: number): [number, number] {
 export function fromAngle(a: number, speed: number): [number, number] {
   return [floorDiv(cos(a) * speed, Q14), floorDiv(sin(a) * speed, Q14)];
 }
+/** A short vector is stretched before it is measured or turned: whole numbers cannot hold its
+ *  length or its angle. The root of (1, 1) is 1, so a delver's diagonal step would be 41 % too
+ *  long, and (1, 0) turned by a few degrees is (0, 0). The direction is unchanged. */
+function stretch(dx: number, dy: number): [number, number] {
+  return abs(dx) < 1024 && abs(dy) < 1024 ? [dx * 1024, dy * 1024] : [dx, dy];
+}
 /** A velocity of `speed` units per tick along (dx, dy); the zero vector goes nowhere. */
 export function toward(dx: number, dy: number, speed: number): [number, number] {
-  const l = len(dx, dy);
+  const [sx, sy] = stretch(dx, dy), l = len(sx, sy);
   if (l === 0) return [0, 0];
-  return [div(dx * speed, l), div(dy * speed, l)];
+  return [div(sx * speed, l), div(sy * speed, l)];
 }
 /** Velocity along (dx, dy) turned by `a`, at `speed`. Aimed volleys with a spread use this. */
 export function towardTurned(dx: number, dy: number, a: number, speed: number): [number, number] {
-  const [rx, ry] = rotate(dx, dy, a);
+  const [sx, sy] = stretch(dx, dy), [rx, ry] = rotate(sx, sy, a);
   return toward(rx, ry, speed);
 }
 /** Pixels per second to units per tick at 60 Hz. */

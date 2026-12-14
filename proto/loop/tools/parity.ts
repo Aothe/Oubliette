@@ -1,9 +1,11 @@
 #!/usr/bin/env node --experimental-strip-types
 // The port against the slice it was ported from. Loads `proto/visual/index.html` in headless
-// Chromium, with three hooks added to a copy of it under out/ (step a tick, walk, log each hit
+// Chromium, with hooks added to a copy of it under out/ (step a tick, walk, slip, log each hit
 // on the player — nothing in the slice's rules is touched), and compares:
 //
 //   maps    the slice's dungeon for its first seeds against genWorld: every tile, the door, the plate
+//   feet    the ground a delver covers in the hall, walking for twenty ticks and slipping for four,
+//           in each of the eight directions the keys give
 //   turnkey a lone delver with 80 health standing 70 px from the Turnkey: the hits, in order, by tick
 //   stand   the same delver standing in room one among the Forgotten: mean ticks to death
 //   walk    the same delver walking right and left, a second each way: mean ticks to death
@@ -17,6 +19,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRun, step, IDLE, type RunState, type Input } from "../src/sim.ts";
+import * as C from "../src/content.ts";
 import { seedFrom } from "../src/rng.ts";
 import { genWorld, mapDigest, tileCentre } from "../src/world.ts";
 import { px } from "../src/fixed.ts";
@@ -36,7 +39,7 @@ function harness(): string {
     if (src.split(anchor).length !== 2) throw new Error(`the slice has changed: expected exactly one "${anchor.slice(0, 50)}"`);
     src = src.replace(anchor, into);
   };
-  patch("window.__oub={get G(){return G;},", "window.__oub={tick:function(n){for(let i=0;i<n;i++)update();},move:function(dx,dy){touchMode=false;touch=(dx||dy)?{id:-1,ox:0,oy:0,dx:dx,dy:dy}:null;},get G(){return G;},");
+  patch("window.__oub={get G(){return G;},", "window.__oub={tick:function(n){for(let i=0;i<n;i++)update();},move:function(dx,dy){touchMode=false;touch=(dx||dy)?{id:-1,ox:0,oy:0,dx:dx,dy:dy}:null;},slip:function(){skillSel=0;skillHit=true;},get G(){return G;},");
   patch("function frame(now){requestAnimationFrame(frame);", "function frame(now){requestAnimationFrame(frame);if(window.__frozen){last=0;return;}");
   patch("function hurtDelver(t,dmg,src){", "function hurtDelver(t,dmg,src){if(t===G.player)(window.__hits=window.__hits||[]).push([G.tick,dmg]);");
   const out = join(here, "..", "out");
@@ -47,8 +50,11 @@ function harness(): string {
   return file;
 }
 interface SliceRun { seed: number; ticks: number; hits: [number, number][]; rooms: number[][]; door: number[]; digest: number }
+/** Where the slice's delver stood in the hall, and for each direction what it covered: walking (x, y), then slipping (x, y), in pixels. */
+interface SliceFeet { seed: number; x: number; y: number; feet: number[][] }
 type Mode = "turnkey" | "stand" | "walk";
-async function slice(n: number): Promise<Record<Mode, SliceRun[]>> {
+const DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const, WALK_TICKS = 20, SLIP_TICKS = 4;
+async function slice(n: number): Promise<Record<Mode, SliceRun[]> & { feet: SliceFeet[] }> {
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"], ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}) });
   const page = await browser.newPage();
@@ -57,7 +63,7 @@ async function slice(n: number): Promise<Record<Mode, SliceRun[]>> {
   await page.goto("file://" + harness(), { waitUntil: "load" });
   await page.waitForFunction("window.__oub && window.__oub.G");
   await page.evaluate("window.__frozen = true");
-  const out: Record<Mode, SliceRun[]> = { turnkey: [], stand: [], walk: [] };
+  const out: Record<Mode, SliceRun[]> & { feet: SliceFeet[] } = { turnkey: [], stand: [], walk: [], feet: [] };
   for (const mode of ["turnkey", "stand", "walk"] as Mode[]) for (let k = 0; k < n; k++) {
     // each delve takes the slice's next seed; the wager is emptied so the delver has 80 health every time
     out[mode].push(await page.evaluate(`(() => {
@@ -72,6 +78,26 @@ async function slice(n: number): Promise<Record<Mode, SliceRun[]>> {
         door: [G.door.x, G.door.y0, G.door.y1, G.door.px, G.door.py, G.door.pw, G.door.ph], digest: m.map.reduce((a, v) => (Math.imul(a, 31) + v) >>> 0, 7) };
       if (!G.player.dead) o.hurt(9999);
       o.tick(81); o.back();
+      return res;
+    })()`));
+  }
+  // the hall, where nothing shoots: from the same spot each time, so no wall is reached
+  for (let k = 0; k < 2; k++) {
+    out.feet.push(await page.evaluate(`(() => {
+      const o = window.__oub, w = o.wager(); for (let i = 0; i < 4; i++) w[i] = null;
+      o.delve(); const G = o.G, P = G.player, x0 = P.x, y0 = P.y, feet = [];
+      for (const a of G.allies) { a.dead = true; a.gone = true; }
+      const home = () => { P.x = x0; P.y = y0; P.dash = 0; P.scd = 0; };
+      for (const [dx, dy] of ${JSON.stringify(DIRS)}) {
+        home(); o.move(dx, dy); o.tick(${WALK_TICKS});
+        const wx = P.x - x0, wy = P.y - y0;
+        home(); o.slip(); o.tick(1);              // the key's tick is one more walking step; the dash starts on the next
+        const x1 = P.x, y1 = P.y; o.tick(${SLIP_TICKS});
+        feet.push([wx, wy, P.x - x1, P.y - y1]);
+        o.move(0, 0); o.tick(12);
+      }
+      const res = { seed: G.seed >>> 0, x: x0, y: y0, feet };
+      o.hurt(9999); o.tick(81); o.back();
       return res;
     })()`));
   }
@@ -106,6 +132,30 @@ for (const r of [...S.turnkey, ...S.stand, ...S.walk]) {
   if (same) maps++; else fail(`seed ${r.seed.toString(16)}: rooms, tiles, door or plate differ`);
 }
 console.log(`  ${maps} identical: rooms, all 7,680 tiles, the door and the plate`);
+
+console.log(`feet: ${WALK_TICKS} ticks walking and ${SLIP_TICKS} slipping, eight directions, ${S.feet.length} of the slice's halls`);
+let apart = 0;
+for (const r of S.feet) {
+  DIRS.forEach(([dx, dy], k) => {
+    const s = createRun({ seed: { ...seedFrom(1000), dungeon: r.seed }, packScale: 0, delvers: [{ name: "feet", wager: [null, null, null, { id: "key3", dur: 90 }, { id: C.SKILL_ITEM[0], dur: 90 }], potions: 0 }] });
+    const d = s.delvers[0], x0 = Math.round(r.x * 256), y0 = Math.round(r.y * 256), go: Input = { ...IDLE, mx: dx, my: dy };
+    d.x = x0; d.y = y0;
+    for (let t = 0; t < WALK_TICKS; t++) step(s, [go]);
+    const walk = [(d.x - x0) / 256, (d.y - y0) / 256];
+    d.x = x0; d.y = y0;
+    step(s, [{ ...go, skill: true }]);
+    const x1 = d.x, y1 = d.y;
+    for (let t = 0; t < SLIP_TICKS; t++) step(s, [go]);
+    const port = [...walk, (d.x - x1) / 256, (d.y - y1) / 256], sl = r.feet[k];
+    const gap = Math.max(...port.map((v, i) => Math.abs(v - sl[i])));
+    apart = Math.max(apart, gap);
+    // the slice's own distances first: a wall in the way would make the comparison mean nothing
+    const want = [(WALK_TICKS * 72) / 60, SLIP_TICKS * 5.5], got = [Math.hypot(sl[0], sl[1]), Math.hypot(sl[2], sl[3])];
+    if (Math.abs(got[0] - want[0]) > 0.05 || Math.abs(got[1] - want[1]) > 0.05) fail(`seed ${r.seed.toString(16)}: the slice's delver covered ${got.map((v) => v.toFixed(2)).join(" and ")} px going (${dx}, ${dy}), not ${want.join(" and ")}: something was in the way`);
+    else if (gap > 0.25) fail(`seed ${r.seed.toString(16)}: going (${dx}, ${dy}) the slice covers [${sl.map((v) => v.toFixed(2)).join(", ")}] px and the port [${port.map((v) => v.toFixed(2)).join(", ")}]`);
+  });
+}
+console.log(`  the furthest apart on either axis, ${apart.toFixed(2)} px`);
 
 console.log(`turnkey: standing 70 px from him, ${S.turnkey.length} seeds`);
 let seq = 0; const off: number[] = [];

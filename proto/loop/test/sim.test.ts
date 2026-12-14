@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isqrt, sin, cos, toward, rotate, TURN, Q14, div, len, px, pps, TILE } from "../src/fixed.ts";
+import { isqrt, sin, cos, toward, towardTurned, rotate, TURN, Q14, div, len, px, pps, TILE } from "../src/fixed.ts";
 import { Rng, seedFrom, hashInts } from "../src/rng.ts";
 import { genWorld, reachable, mapDigest, onPlate, pastDoor, pastWake, tileAt, T_FLOOR, T_WALL, MW, MH } from "../src/world.ts";
-import { createRun, step, stateHash, snapshot, restore, settle, freshKit, IDLE, type RunConfig, type RunState, type Input, type Enemy } from "../src/sim.ts";
-import { Recorder, replay } from "../src/log.ts";
+import { createRun, step, stateHash, snapshot, restore, settle, freshKit, IDLE, type RunConfig, type RunState, type Input, type Enemy, type SettleOpts } from "../src/sim.ts";
+import { Recorder, replay, LOG_VERSION, type InputLog } from "../src/log.ts";
 import { SCENARIOS, squadFor, playRun, resumeCheck, roomsFor } from "../src/bench.ts";
 import * as C from "../src/content.ts";
+
+const DIRS: [-1 | 0 | 1, -1 | 0 | 1][] = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
 
 test("fixed: isqrt is the exact floor and the sine table keeps its symmetries", () => {
   for (const n of [0, 1, 2, 3, 4, 15, 16, 17, 999999, 2 ** 40 + 12345, 2 ** 52 - 1]) {
@@ -22,6 +24,17 @@ test("fixed: isqrt is the exact floor and the sine table keeps its symmetries", 
   }
   const [vx, vy] = toward(300, -400, 1000);
   assert.ok(Math.abs(len(vx, vy) - 1000) <= 2);
+  // a short vector keeps its length and its angle: the root of (1, 1) is 1, and a diagonal step measured by it is 41 % too long
+  for (const [dx, dy] of DIRS) {
+    const [ux, uy] = toward(dx, dy, 307);
+    assert.ok(Math.abs(ux * ux + uy * uy - 307 * 307) <= 2 * 307, `toward(${dx}, ${dy}) covers ${Math.hypot(ux, uy).toFixed(1)}, not 307`);
+  }
+  assert.deepEqual(toward(1, 1, 307), [217, 217]);
+  for (const face of [1, -1]) {
+    const fan = [-2, -1, 0, 1, 2].map((i) => towardTurned(face, 0, i * 20, 1000));
+    assert.ok(fan.every(([fx, fy]) => fx * face > 900 && Math.abs(len(fx, fy) - 1000) <= 2), "a unit vector turned a few degrees still points where it did");
+    assert.equal(new Set(fan.map((v) => v.join())).size, 5);
+  }
   const [rx, ry] = rotate(10000, 0, TURN / 4);
   assert.ok(Math.abs(rx) <= 1 && Math.abs(ry - 10000) <= 1);
   assert.equal(div(-7, 2), -3); assert.equal(div(7, 2), 3);
@@ -271,6 +284,32 @@ test("the slice's numbers: feet, bolts, reload, Sunder, the mobs and the Turnkey
   const heavy = k.bullets.filter((b) => b.kind === "bolt_heavy");
   assert.equal(heavy.length, 5); assert.ok(heavy.every((b) => b.dmg === 240 && b.life === 51));
   assert.equal(k.delvers[2].scd, 480);
+  // with no aim it goes the way the delver faces, still five, fanned about the facing
+  for (const face of [1, -1] as const) {
+    const u = empty(42, 3); u.delvers[2].face = face;
+    step(u, [IDLE, IDLE, hold({ skill: true })]);
+    const fan = u.bullets.filter((b) => b.kind === "bolt_heavy");
+    assert.equal(fan.length, 5, `facing ${face}`);
+    assert.ok(fan.every((b) => b.vx * face > 0 && Math.abs(b.vy) < Math.abs(b.vx)));
+    assert.equal(new Set(fan.map((b) => b.vy)).size, 5);
+  }
+});
+
+test("feet: a delver covers the same ground in every direction, walking or slipping", () => {
+  for (const [mx, my] of DIRS) {
+    const s = empty(46), d = s.delvers[0], x0 = d.x, y0 = d.y;
+    for (let t = 0; t < 20; t++) step(s, [hold({ mx, my })]);
+    const walked = Math.hypot(d.x - x0, d.y - y0), want = 20 * C.DELVER.speed;
+    assert.ok(Math.abs(walked - want) <= want / 100, `walking (${mx}, ${my}): ${(walked / 256).toFixed(2)} px in 20 ticks, not ${(want / 256).toFixed(2)}`);
+    assert.equal(Math.sign(d.x - x0), mx); assert.equal(Math.sign(d.y - y0), my);
+    // Slip: the skill is delver 0's; the dash starts the tick after the key
+    step(s, [hold({ mx, my, skill: true })]);
+    assert.equal(d.dash, C.SKILL.slip.ticks);
+    const x1 = d.x, y1 = d.y;
+    for (let t = 0; t < 4; t++) step(s, [hold({ mx, my })]);
+    const slipped = Math.hypot(d.x - x1, d.y - y1), far = 4 * C.SKILL.slip.speed;
+    assert.ok(Math.abs(slipped - far) <= far / 100, `slipping (${mx}, ${my}): ${(slipped / 256).toFixed(2)} px in 4 ticks, not ${(far / 256).toFixed(2)}`);
+  }
 });
 
 test("potions: a third of max health over two seconds, one at a time, and no regeneration in a fight", () => {
